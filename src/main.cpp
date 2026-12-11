@@ -148,7 +148,7 @@ namespace {
     constexpr int STAGE_MAX_STAGES = 24;
     constexpr int CUSTOM_STAGE_LIMIT = 4;
     constexpr int CUSTOM_TICKS_MIN = 1;
-    constexpr int CUSTOM_TICKS_MAX = 10000;
+    constexpr int CUSTOM_TICKS_MAX = 999999999;
     constexpr int CUSTOM_TICKS_SLIDER_MAX = 240;
     constexpr int CUSTOM_TICKS_SAFE = 120;
     constexpr int MODE_TICK_COUNT = 8;
@@ -4121,7 +4121,7 @@ finally {
             }
             if (auto* tickInput = TextInput::create(TICK_VALUE_W - 6.f, "ticks")) {
                 tickInput->setFilter("0123456789");
-                tickInput->setMaxCharCount(5);
+                tickInput->setMaxCharCount(9);
                 tickInput->setPosition(CCPoint(valueRect.getMidX(), valueRect.getMidY()));
                 tickInput->setVisible(false);
                 tickInput->setCallback([this, row](std::string const& text) {

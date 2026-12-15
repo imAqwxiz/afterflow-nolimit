@@ -617,7 +617,7 @@ namespace {
         if (ticksAt240Hz <= 0) {
             return ticksAt240Hz;
         }
-        return std::max(1, static_cast<int>(std::lround(ticksAt240Hz * stepScale())));
+        return static_cast<int>(std::clamp(std::llround(ticksAt240Hz * static_cast<double>(stepScale())), 1LL, 2000000000LL));
     }
 
     int activeModeIndex() {
@@ -3098,6 +3098,7 @@ finally {
                 budgetMilliseconds = std::min(budgetMilliseconds, 4.0 * budgetScale);
             }
         }
+        if (auto* c = customStageFor(state.stageIndex)) { if (std::max(c->ticksAll, c->ticksWave) > 240) { budgetMilliseconds = 1000.0; } }
         state.budgetMilliseconds = budgetMilliseconds;
     }
 

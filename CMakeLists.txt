@@ -11,14 +11,42 @@ if (APPLE)
 endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Afterflow VERSION 2.2.8)
+project(Afterflow VERSION 2.29.12)
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
+
+# The binary carries the glyph id table that translated text is re-encoded through, while the panel
+# fonts carry the glyphs at those ids - two separate artifacts, and a build that ships one without
+# the other draws every translated character as nothing at all (2.29.0 shipped exactly that). The
+# check runs here rather than only in ci so that every build, from any tree, is held to it.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-panel-glyphs.py"
+        RESULT_VARIABLE AFTERFLOW_GLYPHS_RESULT
+        OUTPUT_VARIABLE AFTERFLOW_GLYPHS_OUTPUT
+        ERROR_VARIABLE AFTERFLOW_GLYPHS_OUTPUT
+    )
+    # the script names what it compares in both outcomes, so its absence means the check could not
+    # run at all (no usable interpreter on this machine) rather than that the fonts are stale
+    if (NOT AFTERFLOW_GLYPHS_RESULT EQUAL 0)
+        if (AFTERFLOW_GLYPHS_OUTPUT MATCHES "remapped glyphs")
+            message(FATAL_ERROR "Afterflow: ${AFTERFLOW_GLYPHS_OUTPUT}")
+        else()
+            message(WARNING "Afterflow: could not run the panel glyph check: ${AFTERFLOW_GLYPHS_OUTPUT}")
+        endif()
+    endif()
+    message(STATUS "Afterflow: panel fonts carry every remapped glyph")
+else()
+    message(WARNING "Afterflow: no python found, skipping the panel glyph check")
+endif()
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 
 set_target_properties(${PROJECT_NAME} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 
+# msvc 14.44 crashes (C1001) on arc's deducing-this pollable, so a windows build uses the clang-cl
+# frontend that ships with the same build tools; these switches are shared by both frontends
 if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     target_compile_options(${PROJECT_NAME} PRIVATE /bigobj /Gy /utf-8)
 endif()
@@ -33,6 +61,14 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 
 # Set up dependencies, resources, and link Geode.
 setup_geode_mod(${PROJECT_NAME})
+
+# Afterflow ships one package: gd 2.2091 on geode 6 (or newer). The geode 5.11 api split the
+# text input, scroll, web request and play layer calls, and a build made for the other api line
+# cannot even be loaded by the other loader, so a geode 5 sdk is a hard error rather than a
+# second, silently different, binary.
+if (GEODE_VERSION VERSION_LESS 6.0.0)
+    message(FATAL_ERROR "Afterflow: requires Geode 6.0.0 or newer, found ${GEODE_VERSION}")
+endif()
 
 if ("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS" OR IOS)
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

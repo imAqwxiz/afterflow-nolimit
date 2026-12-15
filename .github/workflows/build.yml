@@ -11,6 +11,10 @@ permissions:
   contents: read
 
 jobs:
+  # ------------------------------------------------------------------ 2.2091
+  # The current target: Geode 6.0.0 / GD 2.2091. Every platform is built from
+  # the same checkout and the platform packages are merged into one package by
+  # the `package` job below.
   build:
     strategy:
       fail-fast: false
@@ -18,20 +22,28 @@ jobs:
         config:
           - name: Windows
             os: windows-latest
+            id: win
           # Intel runners avoid the long macOS arm64 queue. Both the
           # universal macOS build and the iOS build work on Intel hosts.
           - name: macOS
             os: macos-26-intel
+            id: mac
           - name: iOS
             os: macos-26-intel
+            id: ios
             target: iOS
-            bindings-ref: 1605f500d053f8de122bf5c7dc6d17c24866e02e
+            # pinned, but it has to be a commit whose bindings tree contains
+            # bindings/2.2091: the ios job builds codegen locally and it has
+            # nothing to generate for a gd version the pin predates
+            bindings-ref: d809df8ec8dd138e07fee335c2eba6df8c08acb8
             configure-args: -DSKIP_BUILDING_CODEGEN=OFF
           - name: Android32
             os: ubuntu-latest
+            id: android32
             target: Android32
           - name: Android64
             os: ubuntu-latest
+            id: android64
             target: Android64
 
     name: ${{ matrix.config.name }}
@@ -51,7 +63,7 @@ jobs:
           configure-args: ${{ matrix.config.configure-args }}
 
   package:
-    name: Package builds
+    name: Package builds (GD 2.2091)
     runs-on: ubuntu-latest
     needs: ['build']
     if: ${{ !cancelled() }}
@@ -78,3 +90,4 @@ jobs:
         with:
           name: Build Output
           path: ${{ steps.build.outputs.build-output }}
+

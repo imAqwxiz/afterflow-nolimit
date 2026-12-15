@@ -1,6 +1,7 @@
 # Afterflow
 
 By prsevend
+no limit by aqwxiz
 
 A predictive input cheat that fixes your early clicks and makes them accurate.
 

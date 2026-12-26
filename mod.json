@@ -323,6 +323,22 @@
         "ios"
       ]
     },
+    "mobile-button-size": {
+      "type": "float",
+      "name": "af button size",
+      "description": "size of the af button in game and in the pause menu. the pause menu one updates the next time you pause",
+      "default": 1.0,
+      "min": 0.4,
+      "max": 1.5,
+      "control": {
+        "slider": true,
+        "slider-step": 0.05
+      },
+      "platforms": [
+        "android",
+        "ios"
+      ]
+    },
     "mobile-floating-button-in-game": {
       "type": "bool",
       "name": "floating af button in game",

@@ -1003,6 +1003,10 @@ namespace {
     void refreshMobileButtons();
     void enableAfterflowDesktopControls();
 
+    float mobileButtonSize() {
+        return std::clamp(static_cast<float>(Mod::get()->getSettingValue<double>("mobile-button-size")), 0.4f, 1.5f);
+    }
+
     bool showGameFloatingButton() {
         if (!isMobileHost() || mobileShadowToggleEnabled()) {
             return false;
@@ -8488,7 +8492,7 @@ finally {
         m_deck->setPosition(CCPoint(safeArea.getMidX(), safeArea.getMidY()));
 
         // the floating launcher is part of the same ui, so it follows the panel scale too
-        m_launcherScale = std::clamp(getUIPanelScale(), 0.75f, 1.25f);
+        m_launcherScale = std::clamp(getUIPanelScale(), 0.75f, 1.25f) * mobileButtonSize();
         if (m_launcher) {
             m_launcher->setScale(m_isDraggingLauncher ? m_launcherScale * 1.08f : m_launcherScale);
         }
@@ -14760,6 +14764,11 @@ $on_mod(Loaded) {
             overlay->queueRebuildDeck();
         }
     });
+    static auto buttonSizeListener = listenForSettingChanges<double>("mobile-button-size", [](double) {
+        if (auto* overlay = activeAfterflowOverlay()) {
+            overlay->queueRebuildDeck();
+        }
+    });
     // the whole deck is built with the strings of the active language, and the labels also
     // switch font, so a language change needs a full rebuild
     static auto languageListener = listenForSettingChanges<std::string>("ui-language", [](std::string const&) {
@@ -14808,6 +14817,7 @@ $on_mod(Loaded) {
     (void)primaryColorListener;
     (void)gameButtonListener;
     (void)pauseButtonListener;
+    (void)buttonSizeListener;
     (void)shadowToggleListener;
     (void)secondaryColorListener;
     (void)surfaceColorListener;
@@ -15286,7 +15296,7 @@ class $modify(BufPauseLayer, PauseLayer) {
         // anchor next to the settings gear when it can be found; on layouts where it
         // cannot (some mobile pause menus), fall back to a fixed corner spot so the
         // button still exists instead of vanishing until the next pause recreation
-        float size = 54.f;
+        float size = 54.f * mobileButtonSize();
         CCPoint fallback;
         bool haveAnchor = false;
         auto* settingsButton = findPauseSettingsButton(this);
@@ -15303,7 +15313,7 @@ class $modify(BufPauseLayer, PauseLayer) {
             if (width > 1.f && height > 1.f) {
                 // clamp for touch: an accumulated ancestor scale can otherwise
                 // shrink the button to an untappable ~15px on scale-to-fit menus
-                size = std::clamp(std::min(width, height) * 0.9f, 44.f, 64.f);
+                size = std::clamp(std::min(width, height) * 0.9f, 44.f, 64.f) * mobileButtonSize();
                 CCPoint worldPosition = settingsButton->getParent()->convertToWorldSpace(settingsButton->getPosition());
                 CCPoint localPosition = this->convertToNodeSpace(worldPosition);
                 float const gap = 8.f;

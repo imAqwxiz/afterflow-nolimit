@@ -8,7 +8,7 @@
   },
   "id": "afterflow.prsevend",
   "name": "Afterflow",
-  "version": "2.29.12",
+  "version": "2.30.7",
   "developer": "prsevend",
   "description": "a predictive input cheat that fixes your early clicks and makes them accurate, with customizable UI colors and a polished control panel.",
   "tags": [
@@ -23,6 +23,31 @@
       "resources/afterflow-display.fnt",
       "resources/afterflow-display.png",
       "resources/afterflow-logo.png",
+      "resources/icons/check.png",
+      "resources/icons/chevron-left.png",
+      "resources/icons/chevron-right.png",
+      "resources/icons/chevron-down.png",
+      "resources/icons/copy.png",
+      "resources/icons/download.png",
+      "resources/icons/gauge.png",
+      "resources/icons/graduation-cap.png",
+      "resources/icons/keyboard.png",
+      "resources/icons/languages.png",
+      "resources/icons/layers.png",
+      "resources/icons/layout-grid.png",
+      "resources/icons/maximize-2.png",
+      "resources/icons/minus.png",
+      "resources/icons/palette.png",
+      "resources/icons/plus.png",
+      "resources/icons/scaling.png",
+      "resources/icons/settings.png",
+      "resources/icons/sparkles.png",
+      "resources/icons/terminal.png",
+      "resources/icons/trash-2.png",
+      "resources/icons/type.png",
+      "resources/icons/upload.png",
+      "resources/icons/users.png",
+      "resources/icons/x.png",
       "resources/OFL.txt"
     ]
   },
@@ -306,6 +331,16 @@
       "type": "bool",
       "name": "floating af button in game",
       "description": "show the draggable af button while playing. turn this off if it sits on the pause button or on your thumb.",
+      "default": true,
+      "platforms": [
+        "android",
+        "ios"
+      ]
+    },
+    "mobile-shadow-toggle": {
+      "type": "bool",
+      "name": "shadow toggle",
+      "description": "hide the afterflow floating buttons on mobile. the buttons stay in place, just invisible, and come back when this is off.",
       "default": false,
       "platforms": [
         "android",
@@ -317,6 +352,16 @@
       "name": "floating af button in pause menu",
       "description": "show the draggable af button in the pause menu",
       "default": true,
+      "platforms": [
+        "android",
+        "ios"
+      ]
+    },
+    "migrate-v231": {
+      "type": "bool",
+      "name": "migrate v2.3.1 mobile defaults",
+      "description": "one-time internal migration, not shown to users",
+      "default": false,
       "platforms": [
         "android",
         "ios"

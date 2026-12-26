@@ -1,6 +1,151 @@
-# v2.29.12
+# v2.30.7
+## Added
+- Update button in settings: checks for a new version right away and tells you if you are up to date.
+- The update alert can also show inside a level when you press the button, but never while you are playing.
+
+## Changed
+- Status messages in settings, like exported to clipboard, now show to the right of the seasonal themes.
+- Each step of an update check gives up after 15 seconds.
+
+## Fixed
+- On PC, closing a popup while the Afterflow menu was open could leave the menu ignoring clicks.
+
+# v2.30.6
+## Added
+- Seasonal themes, in their own row below the gradients: christmas, evergreen, candy cane, snowfall and blizzard.
+- Falling snow inside the panel on all five seasonal themes.
+
+## Changed
+- The theme rows in settings sit slightly closer together to make room for the new one.
+
+# v2.30.5
+## Fixed
+- Opening and quickly closing the Afterflow menu in a level no longer freezes the game: the level resumes, and the pause menu and exiting work again.
+- Closing and quickly reopening the menu no longer leaves the level stuck on pause.
+
+## Changed
+- Afterflow only resumes a level that it paused itself.
+
+# v2.30.4
+## Added
+- Custom stages can be renamed: select one and type in the rename box, so c1 can be called blatant.
+- Afterflow has its own alerts in your theme colors, replacing the Geometry Dash ones.
+- Updating shows a real 3, 2, 1 countdown before the restart, and a themed download screen.
+- Config export and import now include custom stages and their names, gamemode ticks and orb settings.
+
+## Changed
+- Orb clicks that already hit their orb are no longer delayed because an earlier orb needed it.
+- Orb delays never go past the active stage or the window set on the Orbs page.
+- Imported tuning values are kept after entering a level or restarting.
+- Hotkeys do not fire while you type in a panel text box.
+- The controls message no longer pops up during an update.
+
+## Fixed
+- The search no longer gives up early when several delays crash at the same moment.
+- Dual mode: player two's ground state no longer affects player one's clicks.
+- A button could stay held or released after pausing or turning buffering off.
+- The update screen could crash or stop the restart if the scene changed during a download.
+- The logo follows the theme color correctly.
+
+## Removed
+- The same-crash early stop in the delay search.
+- The Geometry Dash alert boxes and the old fixed restart text.
+
+# v2.30.3
+- Spam guard now works in every gamemode, including cube, robot and spider.
+- Clicking over the limit no longer buffers anything: queued inputs are dropped and clicks play raw.
+- Orb clicks now count toward the limit.
+- Bumped version to `2.30.3`.
+
+# v2.30.2
+- Removed the ghost preview feature and its two settings.
+- Bumped version to `2.30.2`.
+
+# v2.30.1
+- Wave: the search no longer gives up after four delays that crash at the same moment.
+- Wave: long delay stages are no longer cut off by the per-click simulation cap.
+- Slow predictions in heavy levels get at least 50 ms before being abandoned.
+- Removed the 2.30.0 check that skipped buffering when a ghost looked unready.
+- Bumped version to `2.30.1`.
+
+# v2.30.0
+- **Version jumps to 2.30.0 so 2.29.x installs are offered updates again.** 2.29.x compares as newer than 2.3.x, so those installs were never told to update.
+- Buffering is skipped, and the click plays raw, if a simulation ghost is missing its sprites or trails.
+- Bumped version to `2.30.0`.
+
+# v2.3.15
+- **Android level-entry/respawn crash actually fixed.** 2.3.14 deferred ghost creation, but creation still built ghosts with suppressed streak setup, so other mods' `PlayerObject::init` wrappers (QoLMod's LongerStreak) dereferenced null trail fields right after ghost creation — entry crashed a few frames in, and every death-respawn crashed the same way (pausing before the first ticks aged the deferral past the dangerous window, which is why that workaround helped). Ghost construction now runs vanilla streak setup so trails exist from the start, deferred creation only fires after the entry/respawn settles for a couple of update ticks, and creation is hard-blocked inside init/resetLevel chains (the player-update fallback could otherwise fire mid-reset while the real players were being rebuilt).
+- Bumped version to `2.3.15`.
+
+# v2.3.14
+- **Android level-entry crash fixed.** On Android, `PlayLayer::resetLevel` also runs inside `PlayLayer::init` (via `setupHasCompleted`), before the real players exist. Creating the simulation ghosts there crashed inside streak initialization (QoLMod's LongerStreak field access on the half-built streak) — every level entry died instantly. Ghost creation now defers to the next update tick on respawns too, exactly like level init already did, and refuses to create against a layer with no real player instead of crashing.
+- Bumped version to `2.3.14`.
+
+# v2.3.13
+- **Jump -> orb arcs over gaps now buffer (the yellow-orb-in-the-gap case).** Orb alignment only probed ~12 ticks ahead and simulated a median-tap hold, so an orb reached at the end of a jump arc was invisible to the buffer — you ran off the edge and fell. Probing now scans up to 44 ticks, candidate searches hold until orb activation and then confirm with a realistic release shortly after the touch, and the delivered hold floors at that confirmed length. The ground-save search likewise retries a delay holding through a touched-but-unheld orb, and floors its delivery the same way. Also fixes a stale intended-orb pointer from failed alignments rejecting legitimate saves in verification.
+- Bumped version to `2.3.13`.
+
+# v2.3.12
+- **A ground click near a gap with an orb no longer loses your jump.** If an orb was touching the player at click time (e.g. an orb in a gap at the edge), orb alignment could delay the press past leaving the ground; if the orb was then missed, the jump was swallowed entirely. Grounded clicks (with ground-align off) now only accept an aligned press that still fires while grounded in simulation; otherwise the normal jump path runs.
+- Bumped version to `2.3.12`.
+
+# v2.3.11
+- **Cube blue (gravity) orbs buffer reliably now.** Orb-aligned presses are simulated with a median-tap-length hold, but a quick physical tap delivered a much shorter hold — often releasing before the player even reached the orb, so hold-to-activate orbs intermittently missed depending on tap length. The delivered hold for orb-aligned presses now floors at the simulated hold length; longer holds are untouched.
+- Bumped version to `2.3.11`.
+
+# v2.3.10
+- **Disabling ghost preview now actually disables it.** Recording was gated by the setting, but advancing was not: a previously recorded preview ghost kept replaying indefinitely, and the setting had no change listener, so toggling it off in settings left the cached state stale until the next level load. The preview now drops its ghosts immediately when disabled, both in the per-frame advance and via a live setting listener.
+- Bumped version to `2.3.10`.
+
+# v2.3.9
+- **Pause menu button no longer vanishes after a split-second flash (mobile).** The delayed re-anchor in `PauseLayer::customSetup` used the button layer's content size (the full screen) as the icon size and called `setPosition` on the whole full-screen layer, throwing the icon hundreds of pixels off-screen 0.02s after it was placed correctly. It now uses the real icon size and `settleAt` (moves only the icon, keeps dragged positions, clamps to the safe area). Shadow mode was not the cause.
+- Bumped version to `2.3.9`.
+
+# v2.3.8
+- **No more stray ghost icons floating in the level.** The qualified `CCNode::setVisible(false)` used since the Android art fix bypasses `PlayerObject::setVisible` — the override is what hides `m_mainLayer` and the icon/vehicle sprites — so simulation ghosts left their art visible at the last predicted position. Sim ghost art is now hidden directly (creation, state copy, and sim exit); preview ghosts stay visible on purpose.
+- Bumped version to `2.3.8`.
+
+# v2.3.7
+- **Clicking no longer crashes the game.** Suppressing `setupStreak` on ghosts left the trail nodes (`m_regularTrail`/`m_shipStreak`/`m_waveTrail`) null, but `PlayerObject::setPosition` dereferences them unconditionally and `copyAttributes` virtual-calls `setPosition` on the ghost during every state copy — the first click read `[0x0]` inside `setPosition`. Ghosts now get their trail nodes created for real once at creation (and defensively at every state copy); teardown already nulls those fields before the nodes are freed.
+- Bumped version to `2.3.7`.
+
+# v2.3.6
+- Hardening after the Mega Hack level-entry crash: **all** ghost-suppressed effect hooks (`setupStreak`, particles, circles, rotations, streak fades, complete effect, …) now run at outermost priority, so no other mod's handler ever executes on a ghost. Also creates the deferred ghosts from `PlayerObject::update` as a fallback for layers that bypass `PlayLayer::update` (editor playtest).
+- Bumped version to `2.3.6`.
+
+# v2.3.5
+- **Windows + Mega Hack: no more crash on level entry.** Creating the buffer ghosts inside `PlayLayer::init` ran Mega Hack's `PlayerObject::setupStreak` hook on them while its per-level state was still uninitialized (write to `0x1B8`). Ghost creation is now deferred to the first `PlayLayer::update`, after the whole init hook chain has returned, and the `setupStreak`/`addAllParticles`/`updateSwingFire` suppression hooks now run at outermost priority so other mods' handlers never execute on ghosts at all.
+- Bumped version to `2.3.5`.
+
+# v2.3.4
+- **Android: no more null deref entering a level.** `PlayerObject::setPosition` unconditionally dereferences the icon/vehicle/bird/robot/spider sprites, but a ghost created during `PlayLayer::init` on Android can have null art fields (icon kit/textures not ready yet), so ghost creation crashed the game on level entry. Ghost creation and state copies now use the plain `CCNode` setters until the art exists, forcing `updatePlayerArt` once to create it; physics is unaffected (it reads the copied `m_position` member, not the override's sprite propagation). preview placement uses the same guarded setter.
+- Bumped version to `2.3.4`.
+
+# v2.3.3
+- **ghost preview teardown: null ghost pointers into whole effect subtrees before freeing them.** preview ghosts parent their main layer (batch nodes, toggle containers) into the live level, and teardown only nulled fields pointing at direct layer children; descendants could be freed while ghost fields or the particle dict still pointed at them, surfacing later as a silent double-release (the preview-on silent death right after the form log). teardown now walks entire subtrees (preview main layer and the simulation render layer) nulling fields/dict entries first, and the detach step nulls fields even when the particle dict is missing.
+- **orb timing: adopt a sustained non-default tick rate instead of sitting on the default forever.** the tick average rejected any dt more than 30% away from the initial 0.25 forever, so at any other update rate (once-per-frame updates, different TPS) every queued delay landed scaled by the wrong factor. outliers now adopt after a 30-call streak; single hitch frames still can't poison searches.
+- **simulations: budget abort checked every 8 ticks instead of every 64**, so one dense click can't overshoot the budget by a long tick batch and deliver the input late.
+- removed a dead `$modify` constructor (modify classes are never instantiated, so it never ran).
+- Bumped version to `2.3.3`.
+
+# v2.3.2
+- **stability: level exit teardown can't drop the wrong level's ghosts or double-release effect nodes anymore.** `PlayLayer::onExit` fires twice per quit (transition start + cleanup); ghost drops are now keyed to the owning layer, so the second fire can't kill a fast-re-entered next level's ghosts mid-play (buffering silently dying). teardown also nulls every ghost effect field (including `m_robotFire`) that points at a layer child before the bulk cleanup frees those children, captures the render layer before the release loop instead of re-reading state after ghost destructors ran, and keeps effect spawns suppressed through the whole teardown/construction window instead of only while the slots are assigned. five leaked retains per simulation are gone: `copyAttributes` in 2.2091 copies no dictionaries/arrays at all (scalars, points, a double and toggles), so the retains the old guard added before it just leaked. the one field vanilla's destructor releases that the mod copies by hand (`m_maybeLastGroundObject`) now transfers a retain instead of borrowing the real player's ground object, the robot/spider batch nodes are nulled with the other effect fields at teardown, and preview ghosts no longer leak their main-layer subtrees into the live level.
+- **stability: slow-motion preview re-entrancy holes closed.** two unguarded spots where vanilla toggle/teardown hooks could clear the preview trail or free the preview ghost mid-frame (reading the trail's last frame after a teardown cleared it, dereferencing the ghost right after mode toggles) now re-validate before use. preview state is cleared before preview ghosts are released, and a reused preview ghost now detaches its previous effect nodes instead of accumulating orphans in the live layer all session.
+- **stability: the update check no longer builds popups from its web worker thread** (it raced the render loop from the menu - the silent-death signature), and a re-entered overlay re-registers itself so a duplicate overlay can't be built into the same scene. practice restarts (`resetLevelFromStart`) now reset hold/input state like normal respawns do.
+- Bumped version to `2.3.2`.
+
+# v2.3.1
+- **stability: the long-session freeze-then-silent-death is fixed.** the slow-motion ghost preview ran vanilla update code on the live game layer (a divide-by-zero-velocity path, unsuppressed form toggles and spawned effect nodes left under the layer), and every buffered orb click re-armed it — which is why deaths clustered right after inputs. the preview now runs suppressed with copied frames and bounds/NaN guards, and its effect spawns are suppressed like the simulation ghosts.
+- **stability: ghost teardown no longer double-releases effect nodes.** `copyAttributes` is a shallow copy, so ghosts ended up owning the real player's particles and collision logs; at level exit the ghost destructor freed them again (the windows access-violation and android scudo double-free reports). ghosts now keep exclusively-owned logs/particle arrays across copies, particle siblings are detached before release, and the state slots are nulled before teardown so a re-entrant hook can't release twice.
+- **stability: searches can't stall the game anymore.** the click budget is now enforced mid-simulation (abort inside the tick loop, plus a per-click simulation cap) instead of only between candidates, so one dense press can't freeze the main thread for a second and then die from the late input. simulation restore/flag-clear is guaranteed on every exit path via an RAII guard.
+- **stability: respawns rebuild the simulation ghosts** the way level init does, instead of reusing them with poisoned internal state, and the spam streak, orb-delay learning and tick measurements reset with the attempt. a buffered press's release shift now expires with its burst, and rapid taps can no longer compress a saved delay to an immediate press.
+- **editor: fast escape-exit from playtest no longer crashes.** ghosts are detached from the dying layer before the base exit hooks run, instead of release-only teardown leaving zombie player objects in the editor.
+- **mobile: the logo/button no longer disappears and stays hidden.** pause-menu visibility is now derived fresh instead of a latched flag that never cleared, re-asserted every tick and layout, overlays are detached properly across scene changes, and a one-time migration restores the button-on/shadow-off defaults for upgraders whose saved values defeated the new defaults. the pause-menu button is also size-clamped for touch and re-anchored after layout settles.
+- Bumped version to `2.3.1`.
+
+# v2.3.0
 - **new panel style: minimal (the new default).** flat matte shell and card with hairline borders, no glow halo, no rim light, solid accent tab pill and solid filled buttons. the style cell in the settings tab now cycles classic → glass → minimal; a new `panel style` setting mirrors it, and the legacy glass switch still works (it now defaults off, so fresh installs land on minimal). existing explicit glass/classic choices are preserved.
-- Bumped version to `2.29.12`.
+- Bumped version to `2.3.0`.
 
 # v2.29.10
 - **the footer chips are gone.** the console/wave/path status chips under the card are removed (creation, drawing, hit targets and the tutorial line); the terminal shortcut stays on the right of the strip. The default primary color was already purple (`#A855F7`) in the manifest — the shipped about page table that still listed the old defaults is synced now.

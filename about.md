@@ -1,4 +1,4 @@
-# Afterflow (no limit)
+# Afterflow
 
 By prsevend
 

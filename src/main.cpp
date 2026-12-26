@@ -129,13 +129,12 @@ namespace {
     // a wave candidate costs up to four sims (the run plus three turn margins), so the
     // cap has to cover the longest 40 tick wave search and its base run
     constexpr int MAX_SIMS_PER_CLICK = 200;
+    // how much longer an orb press has to live to be delayed for it: 24 ticks are 0.1 seconds
+    constexpr int ORB_SAVE_MIN_GAIN_TICKS = 24;
+    // an orb click that lives this long after its orb (0.2 seconds) is good as it is
+    constexpr int ORB_PLAYABLE_TICKS = 48;
     constexpr int SHIP_RECOVERY_TICKS[] = { 8, 16, 24 };
     constexpr int UFO_REFLAP_TICKS[] = { 6, 12, 18 };
-
-    bool hasType(uint64_t typeMask, GameObject* gameObject) {
-        auto objectType = static_cast<unsigned>(gameObject->m_objectType);
-        return objectType < 64 && ((typeMask >> objectType) & 1);
-    }
 
     using GameIntList = std::vector<int>;
     using GameObjectList = std::vector<GameObject*>;
@@ -629,6 +628,9 @@ namespace {
         // init-time PlayerObject hooks on half-initialized state (Mega Hack's
         // setupStreak handler crashed level entry this way)
         bool ghostsPendingCreate = false;
+        // the level whose ghosts went away in its onExit. pausing runs onExit too, so when that
+        // level updates again it needs new ones
+        PlayLayer* ghostsLostOnExit = nullptr;
         // update ticks since creation was deferred: ghosts are only built after
         // the level/respawn has settled for a couple of frames (creating on the
         // very first update still landed inside other mods' entry/respawn
@@ -680,7 +682,6 @@ namespace {
         bool isHeld1 = false, isHeld2 = false;
         bool isAuto1 = false, isAuto2 = false;
         bool orbTimingEnabled = true;
-        int orbClickDelayTicks = 0;
         int autoReleaseTick1 = -1, autoReleaseTick2 = -1;
         bool wasOrbTiming = false;
         bool tryBothOrbCandidates = true;
@@ -688,8 +689,6 @@ namespace {
         bool hasTouchedOrb = false;
         bool skipPressHandling = false;
         bool avoidMovingObjects = true;
-        bool hasSeenMover = false;
-        bool trackMovingObjects = false;
         bool autoReleaseEnabled = false;
         int autoReleaseWindowTicks = 6;
         bool wasAutoReleased = false;
@@ -710,8 +709,6 @@ namespace {
         bool deathLogEnabled = false;
         bool captureKillerObject = false;
         bool hasBaseTouchedDown = false;
-        bool hasSeenKiller = false;
-        int killerCollisionTick = -1;
         int killerObjectId = 0, killerObjectType = -1;
         bool killerWithoutTouch = false, isKillerDisabled = false;
         CCRect killerRectangle, ghostDeathRectangle;
@@ -734,7 +731,6 @@ namespace {
         float tickStartPositionX = 0.f;
         float tickDeltaX = 0.f;
         bool dashAutoReleaseEnabled = false;
-        bool autoDashEnabled = false;
         std::unordered_set<GameObject*> usedOrbs;
         bool moreTimeEnabled = true;
         bool ballSmartEnabled = true;
@@ -743,17 +739,12 @@ namespace {
         bool perLevelStats = true;
         bool heatmapEnabled = true;
 
-        CCLabelBMFont* hintTextLabel = nullptr;
-        CCDrawNode* heatmapNode = nullptr;
         bool ufoSmartEnabled = true;
         bool spiderSmartEnabled = true;
         int retapTick = -1;
         bool robotSmartEnabled = true;
         bool robotAutoReleaseEnabled = false;
         bool autoNormalRunsEnabled = false;
-        CCLabelBMFont* autoTagLabel = nullptr;
-        CCLabelBMFont* watermarkLabel = nullptr;
-        bool wasUsedThisAttempt = false;
         bool learningEnabled = true;
         bool fullSimulationState = true;
 
@@ -770,6 +761,16 @@ namespace {
         RingObject* intendedOrbObject = nullptr;
         RingObject* pressOrbRingObject = nullptr;
         int pressOrbTick = -1;
+        // when the simulated press really fired an orb while still in the air, -1 if it did not
+        int pressOrbFiredTick = -1;
+        bool hasLandedSincePress = false;
+        // the orb a press played right away would fire if the button stayed down, and when
+        RingObject* heldOrbObject = nullptr;
+        int heldOrbTick = -1;
+        // that press also lives long enough after the orb for the next click
+        bool isHeldOrbPlayable = false;
+        // the button is being kept down for an orb after a press that was played right away
+        bool isHoldingForOrb = false;
         int inputTickIndex = 0;
         std::vector<ProbeOrb> probeOrbCandidates;
         bool isProbing = false;
@@ -777,7 +778,6 @@ namespace {
         bool driftCheckEnabled = false;
         std::vector<CCPoint>* recordedPath = nullptr;
         CCDrawNode* pathDrawNode = nullptr;
-        int pathHoldUntilTick = 0;
 
         std::unordered_set<GameObject*> simulationUsedObjects;
         std::vector<ObjSnapshot> objectSnapshots;
@@ -1294,7 +1294,7 @@ namespace {
             { "lime", "lima", "chanh", "лайм" },
             { "crimson", "carmesí", "đỏ thẫm", "багрянец" },
             { "slate", "pizarra", "xám đá", "сланец" },
-            { "dark", "oscuro", "tối", "тьма" },
+            { "dark", "oscuro", "tối", "тёмный" },
             { "white", "blanco", "trắng", "белый" },
             { "graphene", "grafeno", "graphene", "графен" },
             // gradient theme names
@@ -1302,40 +1302,43 @@ namespace {
             { "nebula", "nebulosa", "tinh vân", "туманность" },
             { "neon", "neón", "neon", "неон" },
             { "solar", "solar", "mặt trời", "солнце" },
-            { "lagoon", "laguna", "vịnh phát sáng", "лагуна" },
+            { "lagoon", "laguna", "đầm phá", "лагуна" },
             { "ember", "brasa", "than hồng", "угли" },
             { "prism", "prisma", "lăng kính", "призма" },
             { "cosmic", "cósmico", "vũ trụ", "космос" },
-            { "toxic", "tóxico", "hóa chất", "токсин" },
+            { "toxic", "tóxico", "độc hại", "токсин" },
             { "candy", "caramelo", "kẹo", "конфета" },
-            { "jade", "jade", "ngọc lục bảo", "нефрит" },
+            { "jade", "jade", "ngọc bích", "нефрит" },
             { "gold", "oro", "vàng", "золото" },
-            { "dusk", "anochecer", "hoàng hôn", "сумерки" },
+            { "dusk", "anochecer", "chạng vạng", "сумерки" },
             { "bubblegum", "chicle", "kẹo cao su", "жвачка" },
             { "arctic", "ártico", "bắc cực", "арктика" },
             { "carbon", "carbono", "carbon", "карбон" },
             { "gradient", "degradado", "chuyển sắc", "градиент" },
             // seasonal theme names
-            { "seasonal", "temporada", "theo mùa", "сезонные" },
+            { "seasonal", "de temporada", "theo mùa", "сезонные" },
             { "christmas", "navidad", "giáng sinh", "рождество" },
             { "evergreen", "abeto", "cây thông", "ёлка" },
-            { "candy cane", "bastón de caramelo", "kẹo gậy", "леденец" },
+            { "candy cane", "bastón de caramelo", "kẹo gậy", "карамельная трость" },
             { "snowfall", "nevada", "tuyết rơi", "снегопад" },
             { "blizzard", "ventisca", "bão tuyết", "метель" },
-            { "shadow toggle", "interruptor de sombra", "nút ẩn bóng", "переключатель тени" },
+            { "shadow toggle", "ocultar botones", "ẩn nút nổi", "скрыть кнопки" },
+            // geode mod list switch
+            { "appear in geode modlist", "aparecer en la lista de geode", "hiện trong danh sách geode", "показывать в списке geode" },
+            { "set a panel key first", "asigna antes una tecla", "hãy đặt phím mở bảng", "сначала задайте клавишу" },
+            { "turn on a panel button first", "activa antes un botón", "hãy bật nút mở bảng", "сначала включите кнопку" },
             // buttons and status
-            { "credits", "créditos", "giới thiệu", "авторы" },
             { "import", "importar", "nhập", "импорт" },
             { "export", "exportar", "xuất", "экспорт" },
             { "tutorial", "tutorial", "hướng dẫn", "обучение" },
-            { "copy", "copiar", "sao chép", "копия" },
+            { "copy", "copiar", "sao chép", "копировать" },
             { "copied", "copiado", "đã sao chép", "скопировано" },
             { "failed", "falló", "thất bại", "не удалось" },
             { "exported to clipboard", "exportado al portapapeles", "đã xuất vào bộ nhớ tạm", "экспортировано в буфер обмена" },
             { "export failed", "falló la exportación", "xuất thất bại", "ошибка экспорта" },
             { "clipboard is empty", "el portapapeles está vacío", "bộ nhớ tạm trống", "буфер обмена пуст" },
-            { "clipboard is not a config", "el portapapeles no es una configuración", "bộ nhớ tạm không phải cấu hình", "в буфере обмена нет конфига" },
-            { "no known keys found", "no se encontraron claves conocidas", "không tìm thấy khóa nào", "известных ключей не найдено" },
+            { "clipboard is not a config", "el portapapeles no tiene una configuración", "bộ nhớ tạm không chứa cấu hình", "в буфере обмена нет конфига" },
+            { "no known keys found", "no se encontraron claves conocidas", "không tìm thấy khóa hợp lệ nào", "известных ключей не найдено" },
             { "imported {0} values", "importados {0} valores", "đã nhập {0} giá trị", "импортировано значений: {0}" },
             { " - back {0}", " - atrás {0}", " - lùi {0}", " - назад {0}" },
             { "expand", "ampliar", "mở rộng", "развернуть" },
@@ -1359,7 +1362,7 @@ namespace {
             { "restarting in", "reiniciando en", "khởi động lại sau", "перезапуск через" },
             { "restarting", "reiniciando", "đang khởi động lại", "перезапуск" },
             { "update installed", "actualización instalada", "đã cài bản cập nhật", "обновление установлено" },
-            { "close and reopen the game to finish", "cierra y abre el juego para terminar", "đóng và mở lại trò chơi để hoàn tất", "закройте и снова откройте игру" },
+            { "close and reopen the game to finish", "cierra y abre el juego para terminar", "đóng và mở lại trò chơi để hoàn tất", "закройте и снова откройте игру, чтобы завершить" },
             { "the game will reopen", "el juego se reabrirá", "trò chơi sẽ mở lại", "игра перезапустится" },
             // stage page
             { "tight", "ajustado", "chặt", "узкий" },
@@ -1369,13 +1372,13 @@ namespace {
             { "deep", "profundo", "sâu", "глубокий" },
             { "wide", "amplio", "rộng", "широкий" },
             { "max", "máximo", "tối đa", "макс" },
-            { "raw", "bruto", "thô", "сырой" },
+            { "raw", "directo", "thô", "прямой" },
             { "all modes", "todos los modos", "mọi chế độ", "все режимы" },
             { "wave", "onda", "sóng", "волна" },
             { "tap a stage above to apply it", "toca una etapa arriba para aplicarla", "chạm một giai đoạn ở trên để áp dụng", "нажмите ступень выше, чтобы применить" },
             { "raw input, nothing is buffered", "entrada directa, nada se almacena", "input thô, không có gì được đệm", "прямой ввод, ничего не буферизуется" },
-            { "+ custom", "+ personalizada", "+ tùy chỉnh", "+ своя" },
             { "remove", "quitar", "xóa", "удалить" },
+            { "rename", "renombrar", "đổi tên", "переименовать" },
             { "key unbound", "tecla sin asignar", "chưa gán phím", "клавиша не назначена" },
             { "key {0}", "tecla {0}", "phím {0}", "клавиша {0}" },
             { "unbound", "sin asignar", "chưa gán", "не назначена" },
@@ -1384,11 +1387,10 @@ namespace {
             { "custom stage limit reached", "se alcanzó el límite de etapas personalizadas", "đã đạt giới hạn giai đoạn tùy chỉnh", "достигнут предел своих ступеней" },
             { "custom", "personalizada", "tùy chỉnh", "своя" },
             { "stage: {0}", "etapa: {0}", "giai đoạn: {0}", "ступень: {0}" },
-            { "{0} {1} all  /  {2} {3} wave", "{0} {1} todos  /  {2} {3} onda", "{0} {1} mọi chế độ  /  {2} {3} sóng", "{0} {1} на всё  /  {2} {3} на волну" },
+            { "{0} {1} all  /  {2} {3} wave", "{0} {1} en todo  /  {2} {3} en onda", "{0} {1} mọi chế độ  /  {2} {3} sóng", "{0} {1} на всё  /  {2} {3} на волну" },
             // modes page
             { "ticks per mode", "ticks por modo", "tick mỗi chế độ", "тиков на режим" },
-            { "warning: over {0} ticks may lag or work worse than {1}", "aviso: mas de {0} ticks puede ir lento o funcionar peor que {1}", "cảnh báo: hơn {0} tick có thể giật hoặc tệ hơn {1}", "внимание: больше {0} тиков может тормозить или работать хуже, чем {1}" },
-            { "tune each delay with -5 / -1 / +1 / +5, up to {0} ticks", "ajusta cada retardo con -5 / -1 / +1 / +5, hasta {0} ticks", "chỉnh mỗi độ trễ bằng -5 / -1 / +1 / +5, tối đa {0} tick", "настраивай задержку клавишами -5 / -1 / +1 / +5, до {0} тиков" },
+            { "tune each delay with -5 / -1 / +1 / +5, up to {0} ticks", "ajusta cada retardo con -5 / -1 / +1 / +5, hasta {0} ticks", "chỉnh mỗi độ trễ bằng -5 / -1 / +1 / +5, tối đa {0} tick", "настраивайте задержку кнопками -5 / -1 / +1 / +5, до {0} тиков" },
             { "top row -5 / +5, bottom row - / +, tap the tile to reset to the stage value", "fila superior -5 / +5, inferior - / +, toca el bloque para volver al valor de la etapa", "hàng trên -5 / +5, hàng dưới - / +, chạm ô để về giá trị của giai đoạn", "верхний ряд -5 / +5, нижний ряд - / +, нажмите плитку, чтобы вернуться к значению ступени" },
             { "yellow orb", "orbe amarillo", "quả cầu vàng", "жёлтая сфера" },
             { "pink orb", "orbe rosa", "quả cầu hồng", "розовая сфера" },
@@ -1400,9 +1402,8 @@ namespace {
             { "spider orb", "orbe araña", "quả cầu nhện", "сфера паука" },
             { "teleport orb", "orbe de teletransporte", "quả cầu dịch chuyển", "телепорт-сфера" },
             { "drop orb", "orbe de caída", "quả cầu rơi", "сфера падения" },
-            { "top row -5 / +5, bottom row - / +, tap the orb to toggle it", "fila superior -5 / +5, inferior - / +, toca el orbe para activarlo", "hàng trên -5 / +5, hàng dưới - / +, chạm quả cầu để bật/tắt", "верхний ряд -5 / +5, нижний ряд - / +, нажмите сферу, чтобы переключить" },
+            { "top row -5 / +5, bottom row - / +, tap the orb to toggle it", "fila superior -5 / +5, inferior - / +, toca el orbe para activarlo o desactivarlo", "hàng trên -5 / +5, hàng dưới - / +, chạm quả cầu để bật/tắt", "верхний ряд -5 / +5, нижний ряд - / +, нажмите сферу, чтобы включить или выключить" },
             { "0t", "0t", "0t", "0t" },
-            { "all 0t", "todo 0t", "tất cả 0t", "всё 0t" },
             { "reset", "restablecer", "đặt lại", "сброс" },
             { "cube", "cubo", "khối", "куб" },
             { "ship", "nave", "tàu", "корабль" },
@@ -1410,15 +1411,13 @@ namespace {
             { "ufo", "ovni", "đĩa bay", "нло" },
             { "robot", "robot", "robot", "робот" },
             { "spider", "araña", "nhện", "паук" },
-            { "swing", "balanceo", "đung đưa", "маятник" },
+            { "swing", "swing", "swing", "свинг" },
             // log page
             { "activity log", "registro de actividad", "nhật ký hoạt động", "журнал событий" },
-            { "0 events", "0 eventos", "0 sự kiện", "0 событий" },
-            { "/ 0 events", "/ 0 eventos", "/ 0 sự kiện", "/ 0 событий" },
             { "drag or scroll to move - tap the list to jump back to latest", "arrastra o desplaza para mover - toca la lista para volver a lo último", "kéo hoặc cuộn để di chuyển - chạm danh sách để về mới nhất", "перетаскивайте или прокручивайте - нажмите список, чтобы вернуться к последним" },
             { "no activity yet / inputs will appear here", "aún no hay actividad / los inputs aparecerán aquí", "chưa có hoạt động / input sẽ hiện ở đây", "пока пусто / ввод появится здесь" },
             { "starting mode: {}", "modo inicial: {}", "chế độ bắt đầu: {}", "стартовый режим: {}" },
-            { "{} cycles anywhere: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", "{} cambia en cualquier lugar: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", "{} đổi ở mọi nơi: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> tắt", "{} переключает везде: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> выкл" },
+            { "{} cycles anywhere: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> off", "{} cambia de etapa en cualquier lugar: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> desactivado", "{} đổi giai đoạn ở mọi nơi: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> tắt", "{} переключает ступень везде: 2/2 -> 4/4 -> 8/8 -> 16/8 -> 24/12 -> 32/16 -> 40/20 -> выкл" },
             { "tap the afterflow logo to open the control deck", "toca el logo de afterflow para abrir el panel de control", "chạm logo afterflow để mở bảng điều khiển", "нажмите на логотип afterflow, чтобы открыть панель управления" },
             { "{} opens the control deck", "{} abre el panel de control", "{} mở bảng điều khiển", "{} открывает панель управления" },
             { "host os: {} ({})", "sistema: {} ({})", "hệ điều hành: {} ({})", "система: {} ({})" },
@@ -1433,35 +1432,47 @@ namespace {
             { "terminal failed to open", "no se pudo abrir la terminal", "không mở được terminal", "не удалось открыть терминал" },
             { "terminal failed to open: {}", "no se pudo abrir la terminal: {}", "không mở được terminal: {}", "не удалось открыть терминал: {}" },
             { "waiting for key press...", "esperando una tecla...", "đang chờ phím...", "ожидание нажатия клавиши..." },
-            { "key capture cancelled", "captura de tecla cancelada", "đã huỷ ghi phím", "запись клавиши отменена" },
-            { "{} key cleared", "tecla de {} borrada", "đã xoá phím {}", "клавиша {} очищена" },
-            { "{} is already used by {}", "{} ya lo usa {}", "{} đã được dùng bởi {}", "{} уже занята в {}" },
+            { "key capture cancelled", "captura de tecla cancelada", "đã hủy ghi phím", "назначение клавиши отменено" },
+            { "{} key cleared", "tecla de {} borrada", "đã xóa phím {}", "клавиша ступени {} очищена" },
+            { "{} is already used by {}", "{} ya lo usa {}", "{} đã được dùng bởi {}", "{} уже занята: {}" },
             { "stage set -> {}", "etapa fijada -> {}", "đã đặt giai đoạn -> {}", "ступень задана -> {}" },
-            { "stage off (100% raw input)", "etapa desactivada (100% entrada directa)", "đã tắt giai đoạn (100% đầu vào gốc)", "ступень выключена (100% сырой ввод)" },
+            { "stage off (100% raw input)", "etapa desactivada (100% entrada directa)", "đã tắt giai đoạn (100% input thô)", "ступень выключена (100% прямой ввод)" },
             { "stage {0}: {1} ticks all | {2} ticks wave ({3}f all | {4}f wave @ 60fps)", "etapa {0}: {1} ticks todos | {2} ticks onda ({3}f todos | {4}f onda @ 60fps)", "giai đoạn {0}: {1} tick tất cả | {2} tick sóng ({3}f tất cả | {4}f sóng @ 60fps)", "ступень {0}: {1} тиков на всё | {2} тиков на волну ({3}f на всё | {4}f на волну @ 60fps)" },
-            { "off (raw input)", "desactivado (entrada directa)", "tắt (đầu vào gốc)", "выкл (сырой ввод)" },
-            { "{} cycle -> {}", "ciclo de {} -> {}", "chu kỳ {} -> {}", "{} цикл -> {}" },
-            { "buffer ready | {} | {} cycles", "búfer listo | {} | {} ciclos", "bộ đệm sẵn sàng | {} | {} chu kỳ", "буфер готов | {} | {} циклов" },
-            // credits
-            { "afterflow - who put it together", "afterflow - quién lo hizo", "afterflow - ai đã tạo nên", "afterflow — кто это сделал" },
-            { "creator of afterflow + original ui", "creador de afterflow + interfaz original", "người tạo ra afterflow + giao diện gốc", "автор afterflow и оригинального интерфейса" },
-            { "the liquid glass style - port of the community fork", "el estilo de vidrio líquido - port de un fork de la comunidad", "kiểu kính lỏng - bản port từ fork cộng đồng", "стиль жидкого стекла — порт форка сообщества" },
-            { "baller.w21 - mobile support and a ton of stuff", "baller.w21 - soporte móvil y muchísimas cosas más", "baller.w21 - hỗ trợ di động và rất nhiều thứ", "baller.w21 — поддержка мобильных и очень много всего" },
+            { "off (raw input)", "desactivado (entrada directa)", "tắt (input thô)", "выкл (прямой ввод)" },
+            { "{} cycle -> {}", "cambio con {} -> {}", "chuyển bằng {} -> {}", "переключение {} -> {}" },
+            { "buffer ready | {} | {} cycles", "búfer listo | {} | {} cambia de etapa", "bộ đệm sẵn sàng | {} | {} để đổi giai đoạn", "буфер готов | {} | {} меняет ступень" },
+            // units, names and short words
             { "tick", "tick", "tick", "тик" },
             { "ticks", "ticks", "tick", "тиков" },
-            { "ticks-few", "tick", "tick", "тика" },
+            { "ticks-few", "ticks", "tick", "тика" },
             { "events-few", "eventos", "sự kiện", "события" },
+            { "{}t all / {}t wave", "{}t todos / {}t onda", "{}t mọi chế độ / {}t sóng", "{}t на всё / {}t на волну" },
+            { "physical keyboard detected: pc controls on ({} panel, {} stages)", "teclado físico detectado: controles de pc activados ({} panel, {} etapas)", "đã phát hiện bàn phím rời: bật điều khiển pc ({} bảng, {} giai đoạn)", "обнаружена клавиатура: управление с пк включено ({} панель, {} ступени)" },
+            { "press", "pulsar", "nhấn", "нажатие" },
+            { "release", "soltar", "thả", "отпускание" },
+            { "timing", "ajuste", "căn giờ", "тайминг" },
+            { "orb {} +{}t ({:g}f) -> {}t", "orbe: {} +{}t ({:g}f) -> {}t", "quả cầu: {} +{}t ({:g}f) -> {}t", "сфера: {} +{}t ({:g}f) -> {}t" },
+            { "orb hold: the click stays down for the orb {}t ahead", "orbe: el clic se mantiene hasta el orbe, a {}t", "quả cầu: giữ cú nhấn tới quả cầu, còn {}t", "сфера: нажатие держится до сферы, ещё {}t" },
+            { "orb click kept: +{}t would have skipped the orb", "clic de orbe conservado: +{}t se habría saltado el orbe", "giữ nguyên cú nhấn: +{}t sẽ trượt quả cầu", "нажатие сохранено: +{}t пропустило бы сферу" },
+            { "no save: {}{} dies in {}t (max {}t, best +{}t -> {}t of {})", "sin salvar: {}{} muere en {}t (máx {}t, mejor +{}t -> {}t de {})", "không cứu được: {}{} chết sau {}t (tối đa {}t, tốt nhất +{}t -> {}t trên {})", "не спасено: {}{}, гибель через {}t (макс {}t, лучшее +{}t -> {}t из {})" },
+            { "saved {}{} +{}t ({:g}f)  {}->{}  [max {}]{}", "salvado: {}{} +{}t ({:g}f)  {}->{}  [máx {}]{}", "đã cứu: {}{} +{}t ({:g}f)  {}->{}  [tối đa {}]{}", "спасено: {}{} +{}t ({:g}f)  {}->{}  [макс {}]{}" },
+            { "margin", "margen", "dự phòng", "запас" },
+            { "hold {0}t", "mantener {0}t", "giữ {0}t", "удержание {0}t" },
+            { "prediction budget hit at +{} ticks", "límite de predicción alcanzado en +{} ticks", "đã chạm giới hạn dự đoán ở +{} tick", "достигнут предел предсказания на +{} тиков" },
+            { "prediction budget hit (quick pass only)", "límite de predicción alcanzado (solo pasada rápida)", "đã chạm giới hạn dự đoán (chỉ lượt nhanh)", "достигнут предел предсказания (только быстрый проход)" },
+            { "download failed (http {0})", "la descarga falló (http {0})", "tải xuống thất bại (http {0})", "ошибка загрузки (http {0})" },
+            { "download failed: empty response", "la descarga falló: respuesta vacía", "tải xuống thất bại: phản hồi trống", "ошибка загрузки: пустой ответ" },
+            { "download failed: response is not an afterflow package", "la descarga falló: la respuesta no es un paquete de afterflow", "tải xuống thất bại: phản hồi không phải gói afterflow", "ошибка загрузки: ответ не является пакетом afterflow" },
+            { "could not write update file: {0}", "no se pudo escribir el archivo de actualización: {0}", "không ghi được tệp cập nhật: {0}", "не удалось записать файл обновления: {0}" },
+            { "no afterflow activity yet", "aún no hay actividad de afterflow", "afterflow chưa có hoạt động nào", "у afterflow пока нет событий" },
             { "raw input / stage disabled", "entrada directa / etapa apagada", "input thô / giai đoạn tắt", "прямой ввод / ступень выкл" },
             { "event", "evento", "sự kiện", "событие" },
             { "events", "eventos", "sự kiện", "событий" },
-            { "console", "consola", "console", "консоль" },
-            { "path", "ruta", "đường dẫn", "путь" },
             { "unknown", "desconocida", "không rõ", "неизвестно" },
-            { "go", "ir", "đi", "далее" },
+            { "go", "empezar", "bắt đầu", "начать" },
             { "next", "siguiente", "tiếp", "далее" },
             { "cycle stages", "cambiar etapas", "luân phiên giai đoạn", "смена ступеней" },
             { "control panel", "panel de control", "bảng điều khiển", "панель управления" },
-            { "nyxx6_1 - a ton of ideas", "nyxx6_1 - muchísimas ideas", "nyxx6_1 - rất nhiều ý tưởng", "nyxx6_1 — очень много идей" },
             // tutorial (full sentences: the card re-wraps them per language)
             { "welcome to afterflow", "bienvenido a afterflow", "chào mừng đến afterflow", "добро пожаловать в afterflow" },
             { "afterflow fixes your early clicks so they land accurately. this quick tour shows what each tab does, and you can skip it right now.", "afterflow corrige tus clics anticipados para que caigan con precisión. este tour rápido muestra qué hace cada pestaña, y puedes omitirlo ahora mismo.", "afterflow sửa những cú nhấn sớm của bạn để chúng rơi đúng lúc. chuyến tham quan nhanh này cho biết mỗi tab làm gì, và bạn có thể bỏ qua ngay bây giờ.", "afterflow исправляет ранние нажатия, чтобы они срабатывали точно. этот короткий тур покажет, что делает каждая вкладка, и его можно пропустить прямо сейчас." },
@@ -1472,8 +1483,8 @@ namespace {
             { "the text up top shows whether the buffer is on.", "el texto de arriba muestra si el búfer está activo.", "dòng chữ phía trên cho biết bộ đệm đang bật hay tắt.", "текст сверху показывает, включён ли буфер." },
             { "tap the afterflow logo any time to replay this tour.", "toca el logo de afterflow cuando quieras para repetir este tour.", "chạm logo afterflow bất cứ lúc nào để xem lại tour này.", "нажмите на логотип afterflow в любое время, чтобы повторить тур." },
             { "log tab", "pestaña de registro", "tab nhật ký", "вкладка журнала" },
-            { "a live feed of what afterflow is doing: stage changes, predictions and update checks.", "un feed en vivo de lo que hace afterflow: cambios de etapa, predicciones y comprobaciones de actualización.", "luồng trực tiếp về những gì afterflow đang làm: đổi giai đoạn, dự đoán và kiểm tra cập nhật.", "живая лента того, что делает afterflow: смена ступеней, предсказания и проверки обновлений." },
-            { "copy puts the whole log on your clipboard.", "copiar pone todo el registro en tu portapapeles.", "sao chép đưa toàn bộ nhật ký vào bộ nhớ tạm.", "копия отправляет весь журнал в буфер обмена." },
+            { "a live feed of what afterflow is doing: stage changes, predictions and update checks.", "un registro en vivo de lo que hace afterflow: cambios de etapa, predicciones y comprobaciones de actualización.", "luồng trực tiếp về những gì afterflow đang làm: đổi giai đoạn, dự đoán và kiểm tra cập nhật.", "живая лента того, что делает afterflow: смена ступеней, предсказания и проверки обновлений." },
+            { "copy puts the whole log on your clipboard.", "copiar pone todo el registro en tu portapapeles.", "sao chép đưa toàn bộ nhật ký vào bộ nhớ tạm.", "кнопка копировать помещает весь журнал в буфер обмена." },
             { "terminal opens the log in its own window.", "terminal abre el registro en su propia ventana.", "terminal mở nhật ký trong cửa sổ riêng.", "терминал открывает журнал в отдельном окне." },
             { "stage tab", "pestaña de etapas", "tab giai đoạn", "вкладка ступеней" },
             { "a stage is how far afterflow may delay a click to fix it.", "una etapa es cuánto puede retrasar afterflow un clic para corregirlo.", "giai đoạn là mức afterflow có thể trì hoãn một cú nhấn để sửa nó.", "ступень — это насколько afterflow может задержать нажатие, чтобы исправить его." },
@@ -1481,20 +1492,18 @@ namespace {
             { "a higher stage can correct earlier clicks.", "una etapa más alta puede corregir clics más tempranos.", "giai đoạn cao hơn có thể sửa những cú nhấn sớm hơn.", "более высокая ступень исправляет более ранние нажатия." },
             { "tap a stage to switch to it.", "toca una etapa para cambiar a ella.", "chạm một giai đoạn để chuyển sang.", "нажмите на ступень, чтобы выбрать её." },
             { "tap a stage to switch, or press {0} to cycle.", "toca una etapa para cambiar, o pulsa {0} para rotar.", "chạm để chuyển giai đoạn, hoặc nhấn {0} để luân phiên.", "нажмите на ступень или используйте {0} для переключения." },
-            { "the last stage is off, so your clicks are left untouched.", "la última etapa está apagada, así que tus clics quedan intactos.", "giai đoạn cuối là tắt, nên cú nhấn của bạn được giữ nguyên.", "последняя ступень выключена, ваши нажатия остаются как есть." },
+            { "the last stage is off, so your clicks are left untouched.", "la última etapa desactiva el búfer, así que tus clics quedan intactos.", "giai đoạn cuối tắt bộ đệm, nên cú nhấn của bạn được giữ nguyên.", "последняя ступень отключает буфер, и ваши нажатия остаются без изменений." },
             { "custom stages", "etapas personalizadas", "giai đoạn tùy chỉnh", "свои ступени" },
             { "tap + custom to copy the selected stage (up to 4).", "toca + personalizada para copiar la etapa seleccionada (hasta 4).", "chạm + tùy chỉnh để sao chép giai đoạn đang chọn (tối đa 4).", "нажмите + своя, чтобы скопировать выбранную ступень (до 4)." },
-            { "then drag the slider, tap the number and type, or use -5 / -1 / +1 / +5 to set the delay for all and wave.", "luego arrastra el control, toca el número y escribe, o usa -5 / -1 / +1 / +5 para ajustar el retardo de todos y onda.", "sau đó kéo thanh trượt, chạm vào số và gõ, hoặc dùng -5 / -1 / +1 / +5 để đặt độ trễ cho mọi chế độ và sóng.", "затем тяните ползунок, нажмите на число и введите, или используйте -5 / -1 / +1 / +5 для задержки всех режимов и волны." },
-            { "remove deletes the selected custom stage.", "quitar borra la etapa personalizada seleccionada.", "xóa sẽ xóa giai đoạn tùy chỉnh đang chọn.", "удалить убирает выбранную свою ступень." },
-            { "going over 120 ticks may lag or work worse.", "pasar de 120 ticks puede ir lento o funcionar peor.", "vượt quá 120 tick có thể gây lag hoặc hoạt động kém hơn.", "свыше 120 тиков возможны лаги или худшая работа." },
+            { "then drag the slider, tap the number and type, or use -5 / -1 / +1 / +5 to set the delay for all and wave.", "luego arrastra el control, toca el número y escribe, o usa -5 / -1 / +1 / +5 para ajustar el retardo de todos los modos y de onda.", "sau đó kéo thanh trượt, chạm vào số và gõ, hoặc dùng -5 / -1 / +1 / +5 để đặt độ trễ cho mọi chế độ và sóng.", "затем тяните ползунок, нажмите на число и введите, или используйте -5 / -1 / +1 / +5 для задержки всех режимов и волны." },
+            { "remove deletes the selected custom stage.", "quitar borra la etapa personalizada seleccionada.", "nút xóa sẽ bỏ giai đoạn tùy chỉnh đang chọn.", "кнопка удалить убирает выбранную свою ступень." },
             { "settings tab", "pestaña de ajustes", "tab cài đặt", "вкладка настроек" },
             { "pick a theme to change the panel colors.", "elige un tema para cambiar los colores del panel.", "chọn chủ đề để đổi màu của bảng.", "выберите тему, чтобы изменить цвета панели." },
-            { "pick your style", "elige tu estilo", "chọn phong cách của bạn", "выбери свой стиль" },
-            { "classic is solid, glass is clear, frosted is milky. tap one to try it right now.", "clásico es sólido, cristal es transparente, esmerilado es lechoso. toca uno para probarlo ahora.", "cổ điển là đặc, kính là trong, kính mờ là sữa. chạm vào một cái để thử ngay.", "классика — плотная, стекло — прозрачное, матовое — молочное. нажми на вариант, чтобы попробовать сейчас." },
+            { "pick your style", "elige tu estilo", "chọn phong cách của bạn", "выберите свой стиль" },
+            { "classic is solid, glass is clear, frosted is milky. tap one to try it right now.", "clásico es sólido, vidrio es transparente, esmerilado es lechoso. toca uno para probarlo ahora.", "cổ điển thì đặc, kính thì trong suốt, kính mờ thì đục. chạm vào một kiểu để thử ngay.", "классика — сплошной, стекло — прозрачный, матовый — молочный. нажмите на вариант, чтобы попробовать сейчас." },
             { "you can change it later in settings.", "puedes cambiarlo luego en ajustes.", "bạn có thể thay đổi sau trong cài đặt.", "можно изменить позже в настройках." },
-            { "credits (top right) shows who helped make this.", "créditos (arriba a la derecha) muestra quién ayudó a crear esto.", "giới thiệu (góc trên bên phải) cho biết ai đã tạo nên phần mềm này.", "авторы (в правом верхнем углу) показывают, кто это делал." },
-            { "export copies your tuning as json, import loads it back.", "exportar copia tu ajuste como json, importar lo carga.", "xuất sẽ sao chép cấu hình của bạn dưới dạng json, nhập sẽ tải lại.", "экспорт сохраняет вашу настройку в json, импорт загружает её обратно." },
-            { "you're all set", "ya está todo", "bạn đã sẵn sàng", "всё готово" },
+            { "export copies your tuning as json, import loads it back.", "exportar copia tu configuración como json, importar la vuelve a cargar.", "xuất sẽ sao chép cấu hình của bạn dưới dạng json, nhập sẽ tải lại.", "экспорт копирует вашу настройку как json, импорт загружает её обратно." },
+            { "you're all set", "todo listo", "bạn đã sẵn sàng", "всё готово" },
             { "that's everything.", "eso es todo.", "đó là tất cả.", "это всё." },
             { "tap the afterflow logo any time to see this tour again.", "toca el logo de afterflow cuando quieras para ver este tour otra vez.", "chạm logo afterflow bất cứ lúc nào để xem lại tour này.", "нажмите на логотип afterflow в любое время, чтобы снова увидеть тур." },
         };
@@ -2319,14 +2328,6 @@ finally {
         }
 
         writeTerminalScript();
-        if (!isMobileHost()) {
-            auto diagDirectory = tempDirectory();
-            auto diagPath = diagDirectory.empty() ? std::filesystem::path("afterflow-wave-last.log") : diagDirectory / "afterflow-wave-last.log";
-            std::ofstream diagFile(diagPath, std::ios::trunc);
-            if (diagFile) {
-                diagFile << "afterflow wave decisions\n";
-            }
-        }
     }
 
     void pushRecentLog(std::string const& message) {
@@ -2391,27 +2392,6 @@ finally {
 #endif
     }
 
-    void appendWaveDiag(std::string const& message) {
-        if (isMobileHost()) {
-            return;
-        }
-        auto diagDirectory = tempDirectory();
-        auto diagPath = diagDirectory.empty() ? std::filesystem::path("afterflow-wave-last.log") : diagDirectory / "afterflow-wave-last.log";
-        std::error_code sizeError;
-        auto size = std::filesystem::file_size(diagPath, sizeError);
-        if (!sizeError && size > 512 * 1024) {
-            std::ofstream truncateFile(diagPath, std::ios::trunc);
-            if (truncateFile) {
-                truncateFile << "afterflow wave decisions (continued)\n";
-            }
-        }
-        std::ofstream diagFile(diagPath, std::ios::app);
-        if (diagFile) {
-            diagFile << message << '\n';
-        }
-    }
-
-
     template <class... Args>
     void say(fmt::format_string<Args...> formatString, Args&&... arguments) {
         // the log page is part of the panel, so its lines follow the panel language too. the
@@ -2451,6 +2431,152 @@ finally {
             character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
         }
         return text;
+    }
+
+    // a hidden afterflow can only be brought back from its own panel, so it is never hidden while
+    // there is no way to open that panel
+    bool canOpenPanel() {
+        if (isMobileHost()) {
+            return !mobileShadowToggleEnabled() && (showGameFloatingButton() || showPauseFloatingButton());
+        }
+        return !Mod::get()->getSettingValue<std::vector<Keybind>>(KEYBIND_TERMINAL).empty();
+    }
+
+    constexpr char const* HIDE_FROM_MOD_LIST = "hide-from-mod-list";
+
+    bool wantsHiddenFromModList() {
+        return Mod::get()->getSavedValue<bool>(HIDE_FROM_MOD_LIST, false);
+    }
+
+    bool isHiddenFromModList() {
+        return wantsHiddenFromModList() && canOpenPanel();
+    }
+
+    // lays geode's list out again after a row left it, with the top of the list staying in place
+    void relayoutModList(ScrollLayer* scroll) {
+        auto* content = scroll->m_contentLayer;
+        float const view = scroll->getContentHeight();
+        float const fromTop = content->getPositionY() + content->getContentHeight() - view;
+        content->updateLayout();
+        // geode keeps the content at least as tall as the view, with the rows at its top
+        float const missing = view - content->getContentHeight();
+        if (missing > 0.f) {
+            content->setContentHeight(view);
+            for (auto* child : CCArrayExt<CCNode*>(content->getChildren())) {
+                child->setPositionY(child->getPositionY() + missing);
+            }
+        }
+        float const lowest = view - content->getContentHeight();
+        content->setPositionY(std::clamp(lowest + fromTop, lowest, 0.f));
+    }
+
+    // true when two rows of the list view are further apart than the list ever puts them
+    bool modListHasGap(CCNode* content) {
+        CCNode* above = nullptr;
+        for (auto* row : CCArrayExt<CCNode*>(content->getChildren())) {
+            if (above) {
+                float const space = above->getPositionY() - row->getPositionY()
+                    - (above->getScaledContentHeight() + row->getScaledContentHeight()) * 0.5f;
+                if (space > 10.f) {
+                    return true;
+                }
+            }
+            above = row;
+        }
+        return false;
+    }
+
+    // sits in geode's mod list and keeps afterflow's entry out of it. geode fills, sorts and lays
+    // out the list whenever it likes and resets the visibility of every row when it scrolls, so
+    // this looks at the list itself on every frame instead of relying on one moment
+    class ModListGuard : public CCNode {
+    public:
+        static void attach(CCNode* list) {
+            if (list->getChildByID("mod-list-guard"_spr)) {
+                return;
+            }
+            auto* guard = new ModListGuard();
+            if (!guard->init()) {
+                delete guard;
+                return;
+            }
+            guard->autorelease();
+            guard->setID("mod-list-guard"_spr);
+            guard->scheduleUpdate();
+            list->addChild(guard);
+            guard->update(0.f);
+        }
+
+        void update(float) override {
+            auto* list = getParent();
+            auto* scroll = list ? typeinfo_cast<ScrollLayer*>(list->getChildByID("ScrollLayer")) : nullptr;
+            if (!scroll || !scroll->m_contentLayer || !isHiddenFromModList()) {
+                return;
+            }
+            auto* content = scroll->m_contentLayer;
+            Ref<CCNode> entry;
+            for (auto* row : CCArrayExt<CCNode*>(content->getChildren())) {
+                if (row->getChildByID("mod-list-watcher"_spr)) {
+                    entry = row;
+                    break;
+                }
+            }
+            if (entry) {
+                entry->removeFromParent();
+                m_hasRemoved = true;
+                m_retries = 3;
+                relayoutModList(scroll);
+            }
+            else if (m_hasRemoved && m_retries > 0 && modListHasGap(content)) {
+                --m_retries;
+                relayoutModList(scroll);
+            }
+        }
+
+    private:
+        bool m_hasRemoved = false;
+        int m_retries = 0;
+    };
+
+    // marks afterflow's entry, and brings the guard into the list the entry shows up in. other
+    // places that show the entry, like a dependency popup, are left alone
+    class ModListEntryWatcher : public CCNode {
+    public:
+        static void attach(CCNode* item) {
+            if (item->getChildByID("mod-list-watcher"_spr)) {
+                return;
+            }
+            auto* watcher = new ModListEntryWatcher();
+            if (!watcher->init()) {
+                delete watcher;
+                return;
+            }
+            watcher->autorelease();
+            watcher->setID("mod-list-watcher"_spr);
+            item->addChild(watcher);
+        }
+
+        void onEnter() override {
+            CCNode::onEnter();
+            for (auto* node = getParent(); node; node = node->getParent()) {
+                if (node->getID() == "ModList") {
+                    // the list is still walking its children here, so it gets the guard afterwards
+                    geode::queueInMainThread([list = Ref<CCNode>(node)] {
+                        ModListGuard::attach(list);
+                    });
+                    return;
+                }
+            }
+        }
+    };
+
+    void setupModListEntry() {
+        ModItemUIEvent().listen([](CCNode* item, std::string_view modID, std::optional<Mod*>) {
+            if (item && modID == Mod::get()->getID()) {
+                ModListEntryWatcher::attach(item);
+            }
+            return ListenerResult::Propagate;
+        }).leak();
     }
 
     std::string stageKey() {
@@ -3119,7 +3245,7 @@ finally {
                 if (!response.ok()) {
                     int code = response.code();
                     geode::queueInMainThread([code] {
-                        failUpdateDownload(fmt::format("download failed (http {})", code));
+                        failUpdateDownload(trFormat(tr("download failed (http {0})"), code));
                     });
                     return;
                 }
@@ -3127,7 +3253,7 @@ finally {
                 ByteVector bytes = response.data();
                 if (bytes.empty()) {
                     geode::queueInMainThread([] {
-                        failUpdateDownload("download failed: empty response");
+                        failUpdateDownload(tr("download failed: empty response"));
                     });
                     return;
                 }
@@ -3139,7 +3265,7 @@ finally {
                     && bytes[0] == 'P' && bytes[1] == 'K' && bytes[2] == 3 && bytes[3] == 4;
                 if (!looksLikePackage) {
                     geode::queueInMainThread([] {
-                        failUpdateDownload("download failed: response is not an afterflow package");
+                        failUpdateDownload(tr("download failed: response is not an afterflow package"));
                     });
                     return;
                 }
@@ -3150,7 +3276,8 @@ finally {
                     auto packagePath = Mod::get()->getPackagePath();
                     auto writeResult = geode::utils::file::writeBinarySafe(packagePath, bytes);
                     if (!writeResult.isOk()) {
-                        failUpdateDownload(fmt::format("could not write update file: {}", writeResult.unwrapErr()));
+                        auto const reason = writeResult.unwrapErr();
+                        failUpdateDownload(trFormat(tr("could not write update file: {0}"), reason));
                         return;
                     }
 
@@ -3765,6 +3892,7 @@ finally {
         state.releaseShiftTicks = 0;
         state.orbHoldFloorTicks = -1;
         state.orbPressDeliveredTick = -1;
+        state.isHoldingForOrb = false;
         state.orbAlignedHoldTicks = -1;
         state.rapidInputTicks = 0;
         state.ticksSinceInput = 999;
@@ -3885,9 +4013,9 @@ finally {
 
     std::string stageText() {
         if (!state.isEnabled) {
-            return "off (raw input)";
+            return tr("off (raw input)");
         }
-        return fmt::format("{}t all / {}t wave", state.ticksAllModes, state.ticksWaveMode);
+        return trFormat(tr("{}t all / {}t wave"), state.ticksAllModes, state.ticksWaveMode);
     }
 
     std::string stageBanner() {
@@ -3908,7 +4036,7 @@ finally {
 
     constexpr float DECK_WIDTH = 700.f;
     constexpr float DECK_HEIGHT = 460.f;
-    constexpr float DECK_RADIUS = 12.f;
+    constexpr float DECK_RADIUS = 16.f;
     constexpr float MARGIN = 24.f;
     // the rail owns the left 96pt of the deck, so the content column starts at 112
     constexpr float CONTENT_X = 112.f;
@@ -3919,12 +4047,10 @@ finally {
     constexpr float STATUS_HEIGHT = 28.f;
 
     constexpr int TAB_COUNT = 5;
-    constexpr float TAB_LABEL_Y = 352.f;
     // the tab names are the loudest text in the deck, so they set its size: the layout pass
     // used to pin them at scale 1, which both blew them up and made them ignore the font
     // scale setting entirely
     constexpr float TAB_LABEL_SCALE = 0.44f;
-    constexpr float TAB_UNDERLINE_Y = 366.f;
     constexpr float TAB_HIT_HEIGHT = 64.f;
     constexpr float TAB_SLOT_WIDTH = 72.f;
     constexpr float TAB_DRAG_SLOP = 9.f;
@@ -3933,15 +4059,8 @@ finally {
     constexpr float TAB_SLOT_STEP = 72.f;
     constexpr float TAB_HOME_Y = 426.f;
 
-    constexpr float CARD_TOP = 350.f;
-    constexpr float CARD_BOTTOM = 76.f;
-    constexpr float CARD_HEIGHT = CARD_TOP - CARD_BOTTOM;
-    constexpr float CARD_RADIUS = 8.f;
-
     constexpr float LOG_X = CONTENT_X;
-    constexpr float LOG_Y = CARD_BOTTOM;
     constexpr float LOG_WIDTH = CONTENT_WIDTH;
-    constexpr float LOG_HEIGHT = CARD_HEIGHT;
     constexpr float LOG_HEADER_Y = 384.f;
     constexpr float SETTINGS_HEADER_Y = 384.f;
     // the title of a page is a caption, not a heading: the tab bar already shows the word
@@ -3955,6 +4074,7 @@ finally {
     constexpr float LOG_PANE_TEXT_WIDTH = LOG_WIDTH - 52.f;
 
     constexpr float STAGE_NAME_Y = 340.f;
+    constexpr float STAGE_INPUT_H = 27.5f;
     constexpr float STAGE_META_Y = 302.f;
 
     constexpr float STAGE_TRACK_X = CONTENT_X;
@@ -3996,8 +4116,9 @@ finally {
     constexpr float LOG_EXPAND_X = COPY_X - 10.f - LOG_EXPAND_WIDTH;
     constexpr float LOG_EXPAND_HEIGHT = COPY_HEIGHT;
     constexpr float LOG_PANE_TOP = 360.f;
+    // the bars at the sides of the log stop before its round corners begin
+    constexpr float LOG_PANE_INSET = 24.f;
     constexpr float LOG_PANE_BOTTOM = 122.f;
-    constexpr float LOG_BOTTOM_MARGIN = 46.f;
 
     constexpr int LOG_VIEW_ROW_COUNT = 16;
     constexpr float LOG_VIEW_ROW_STEP = 21.f;
@@ -4013,11 +4134,11 @@ finally {
     constexpr float DISMISS_HEIGHT = 34.f;
 
     constexpr int CLASSIC_THEME_COUNT = 15;
-    constexpr int GRADIENT_THEME_COUNT = 16;
+    constexpr int GRADIENT_THEME_COUNT = 10;
     constexpr int SEASONAL_THEME_COUNT = 5;
     constexpr int THEME_COUNT = CLASSIC_THEME_COUNT + GRADIENT_THEME_COUNT + SEASONAL_THEME_COUNT;
-    constexpr int THEMES_PER_ROW = 8;
-    constexpr int THEME_ROW_COUNT = (THEME_COUNT + THEMES_PER_ROW - 1) / THEMES_PER_ROW;
+    // no longer offered, but still known, so a panel that uses one keeps its gradient and name
+    constexpr int RETIRED_THEME_COUNT = 6;
     // one strip of colour dots for the classic themes, a glowing gradient strip below it and the
     // seasonal strip under that. the hit boxes are exactly one row tall, so they never overlap
     constexpr float SWATCH_PITCH = 37.f;
@@ -4026,18 +4147,18 @@ finally {
     constexpr float SWATCH_ROW_STEP = 26.f;
     constexpr float SWATCH_X = 132.f;
     constexpr float SWATCH_Y = 136.f;
-    constexpr float GRADIENT_SWATCH_PITCH = 30.5f;
     constexpr float GRADIENT_SWATCH_RADIUS = 8.5f;
     constexpr float GRADIENT_SWATCH_Y = SWATCH_Y - SWATCH_ROW_STEP;
     constexpr float SEASONAL_SWATCH_Y = GRADIENT_SWATCH_Y - SWATCH_ROW_STEP;
-    // the gradient caption sits to the left of its strip; with sixteen themes the strip
-    // runs pitched tighter and starts right after the caption instead of mid-deck
+    // the gradient caption sits to the left of its strip, which runs from there to the end of
+    // the classic strip above it. the seasonal strip shares its columns
     constexpr float GRADIENT_SWATCH_START_X = CONTENT_X + 84.f;
     constexpr float GRADIENT_CAPTION_WIDTH = 80.f;
+    constexpr float GRADIENT_SWATCH_PITCH =
+        (SWATCH_X + SWATCH_PITCH * static_cast<float>(CLASSIC_THEME_COUNT - 1) - GRADIENT_SWATCH_START_X)
+        / static_cast<float>(GRADIENT_THEME_COUNT - 1);
     constexpr float THEME_LABEL_Y = 161.f;
 
-    constexpr float CREDITS_CARD_WIDTH = 452.f;
-    constexpr float CREDITS_CARD_HEIGHT = 380.f;
     constexpr float SETTINGS_ROW_Y[4] = { 344.f, 296.f, 248.f, 200.f };
     // mobile adds the shadow toggle row, so the same four settings rows plus the toggle
     // pack into slightly shorter rows to keep clear of the theme strip and config buttons
@@ -4055,17 +4176,12 @@ finally {
     constexpr float SETTINGS_CAPTION_SCALE = 0.42f;
     constexpr float SETTINGS_BUTTON_SCALE = 0.62f;
     constexpr int SETTINGS_CELL_COUNT = 4;
-    constexpr float SETTINGS_CELL_GAP = 10.f;
-    constexpr float SETTINGS_CELL_WIDTH = (CONTENT_WIDTH - 32.f - SETTINGS_CELL_GAP) * 0.5f;
     // cells 0 and 1 (panel, font) carry the -/+ steppers, cells 2 (style) and 3 (lang) are plain toggles
     constexpr int SETTINGS_STEP_CELL_COUNT = 2;
 
     constexpr int MODE_ICON_COUNT = 8;
     constexpr float MODE_ICON_STEP = 32.f;
     constexpr float MODE_ICON_SIZE = 28.f;
-    constexpr float MODE_ICON_X =
-        CONTENT_X + (CONTENT_WIDTH - MODE_ICON_STEP * static_cast<float>(MODE_ICON_COUNT)) * 0.5f;
-    constexpr float MODE_ICON_Y = 240.f;
     constexpr float MODE_TICK_TILE_W = 132.f;
     constexpr float MODE_TICK_TILE_H = 132.f;
     constexpr float MODE_TICK_TILE_GAP = 12.f;
@@ -4079,15 +4195,14 @@ finally {
     constexpr float ORB_TILE_ROW_TOP = 348.f;
     constexpr float ORB_TILE_HINT_Y = 54.f;
 
-    constexpr float CONFIG_BUTTON_Y = 52.f;
-    constexpr float CONFIG_BUTTON_WIDTH = 118.f;
-    constexpr float CONFIG_BUTTON_HEIGHT = 32.f;
-    constexpr float CONFIG_BUTTON_X = CONTENT_X;
+    constexpr float CONFIG_BUTTON_Y = 53.f;
+    constexpr float CONFIG_BUTTON_HEIGHT = 28.f;
     constexpr float CONFIG_BUTTON_GAP = 8.f;
-    constexpr float CONFIG_EXPORT_X = CONFIG_BUTTON_X + CONFIG_BUTTON_WIDTH + CONFIG_BUTTON_GAP;
+    // import, export, tutorial and update share the full content width
+    constexpr float CONFIG_BUTTON_WIDTH = (CONTENT_WIDTH - CONFIG_BUTTON_GAP * 3.f) / 4.f;
 
-    constexpr float TERMINAL_Y = 8.f;
-    constexpr float TERMINAL_WIDTH = 118.f;
+    constexpr float TERMINAL_Y = 7.f;
+    constexpr float TERMINAL_WIDTH = CONFIG_BUTTON_WIDTH;
     constexpr float TERMINAL_HEIGHT = 26.f;
     // bottom-left: the bottom-right corner is taken by the stage tools row and the config row
     constexpr float TERMINAL_X = CONTENT_X;
@@ -4181,7 +4296,7 @@ finally {
         bool snow = false;
     };
 
-    UITheme const THEMES[THEME_COUNT] = {
+    UITheme const THEMES[THEME_COUNT + RETIRED_THEME_COUNT] = {
         { "violet",  0x7C4DFF, 0xB79CFF, 0x16161A, 0xE8E9EE },
         { "ocean",   0x3BA3FF, 0x8FD0FF, 0x121820, 0xE6EDF5 },
         { "mint",    0x34D399, 0x8EE8C4, 0x101A17, 0xE4F2EC },
@@ -4206,16 +4321,10 @@ finally {
         { "neon",    0xFF5C8A, 0x38BDF8, 0x130C1A, 0xFFF0F6, 0, true },
         { "solar",   0xFFB21E, 0xFF4D3D, 0x1A1008, 0xFFF4DE, 0, true },
         { "lagoon",  0x22D3EE, 0x3B82F6, 0x07131F, 0xE6F7FF, 0, true },
-        { "ember",   0xFB923C, 0xF43F5E, 0x1A0B09, 0xFFEEE4, 0, true },
-        { "prism",   0x34D399, 0x38BDF8, 0x0A1613, 0xECFFF5, 0, true },
-        { "cosmic",  0x818CF8, 0xF472B6, 0x0C0E24, 0xEEF0FF, 0, true },
         { "toxic",   0xA3E635, 0x2DD4BF, 0x0C170D, 0xF1FBDD, 0, true },
         { "candy",   0xF472B6, 0xFBBF24, 0x1A0F17, 0xFFF0F7, 0, true },
-        { "jade",    0x10B981, 0xA3E635, 0x0B1712, 0xECFFF5, 0, true },
         { "gold",    0xFBBF24, 0xFDE68A, 0x191104, 0xFFF7E0, 0, true },
         { "dusk",    0x818CF8, 0xFB923C, 0x141126, 0xF2F0FF, 0, true },
-        { "bubblegum", 0xF472B6, 0x7DD3FC, 0x190B18, 0xFFF0F9, 0, true },
-        { "arctic",  0xBAE6FD, 0x38BDF8, 0x0A1626, 0xF0F9FF, 0, true },
         { "carbon",  0xF4F5F8, 0x8B94A3, 0x101114, 0xF4F5F8, 0, true },
         // seasonal row: gradients too, and snow falls behind the panel's text
         { "christmas",  0xEF4444, 0x22C55E, 0x170C0D, 0xFFF1EE, 0, true, true },
@@ -4223,6 +4332,13 @@ finally {
         { "candy cane", 0xFF4D5E, 0xFFF1F2, 0x1C0D11, 0xFFF3F4, 0, true, true },
         { "snowfall",   0x93C5FD, 0xF0F9FF, 0x0C1626, 0xF3F9FF, 0, true, true },
         { "blizzard",   0x60A5FA, 0xA5F3FC, 0x0A1020, 0xEAF4FF, 0, true, true },
+        // retired: each was close to another gradient or seasonal theme
+        { "ember",   0xFB923C, 0xF43F5E, 0x1A0B09, 0xFFEEE4, 0, true },
+        { "prism",   0x34D399, 0x38BDF8, 0x0A1613, 0xECFFF5, 0, true },
+        { "cosmic",  0x818CF8, 0xF472B6, 0x0C0E24, 0xEEF0FF, 0, true },
+        { "jade",    0x10B981, 0xA3E635, 0x0B1712, 0xECFFF5, 0, true },
+        { "bubblegum", 0xF472B6, 0x7DD3FC, 0x190B18, 0xFFF0F9, 0, true },
+        { "arctic",  0xBAE6FD, 0x38BDF8, 0x0A1626, 0xF0F9FF, 0, true },
     };
 
     ccColor3B accentColor() {
@@ -4281,7 +4397,7 @@ finally {
     }
 
     int activeThemeIndex() {
-        for (int index = 0; index < THEME_COUNT; ++index) {
+        for (int index = 0; index < THEME_COUNT + RETIRED_THEME_COUNT; ++index) {
             if (themeMatchesColors(THEMES[index])) {
                 return index;
             }
@@ -4299,15 +4415,18 @@ finally {
         return index >= 0 && THEMES[index].snow;
     }
 
-    ccColor3B gradientAccentColor(float t) {
-        if (!gradientThemeActive()) {
-            return accentColor();
-        }
-        return mixColor(accentColor(), secondaryColor(), t);
-    }
-
     bool lightSurface();
     bool frostedLightSurface();
+
+    // the rows of the glass styles are much brighter than the classic ones, so the greys that
+    // work on a dark classic row sink into them: they get lighter with the surface under them
+    float textShade(float classic, float glass, float frosted) {
+        switch (uiStyle()) {
+            case UiStyle::Frosted: return frosted;
+            case UiStyle::Glass: return glass;
+            default: return classic;
+        }
+    }
 
     ccColor3B softTextColor() {
         // only the light-milk frosted surface needs dark text (scaled-down white would land
@@ -4315,7 +4434,7 @@ finally {
         if (uiStyle() == UiStyle::Frosted && frostedLightSurface()) {
             return color3(42, 46, 58);
         }
-        return blendTextColor(0.68f);
+        return blendTextColor(textShade(0.68f, 0.8f, 0.9f));
     }
 
     ccColor3B logTextColor() {
@@ -4329,7 +4448,7 @@ finally {
         if (uiStyle() == UiStyle::Frosted && frostedLightSurface()) {
             return color3(64, 72, 88);
         }
-        return blendTextColor(0.46f);
+        return blendTextColor(textShade(0.46f, 0.62f, 0.74f));
     }
 
     bool lightSurface() {
@@ -4353,7 +4472,6 @@ finally {
     ccColor4F panelTint(int alpha) {
         return lightSurface() ? color4(0, 0, 0, alpha) : color4(255, 255, 255, alpha);
     }
-
 
     ccColor3B onSurfaceStrong() {
         return lightSurface() ? color3(24, 25, 30) : color3(244, 245, 250);
@@ -4427,6 +4545,283 @@ finally {
         return node;
     }
 
+    // smooth shapes: every rounded piece of the panel is one mesh that carries its own soft edge.
+    // the shader of the draw node does no anti aliasing at all, and its polygons grow by half a
+    // unit on every side, so a glow or a gradient built out of thin slices showed each overlap as
+    // a stripe and every corner as steps. here the graphics card blends between the corner points
+    struct MeshVertex {
+        CCPoint point;
+        ccColor4F color;
+    };
+
+    using Mesh = std::vector<MeshVertex>;
+
+    constexpr float EDGE_SOFTNESS = 0.6f;
+
+    // the draw node has no call for a coloured mesh, but its vertex buffer is plain data
+    void addMesh(CCDrawNode* node, Mesh const& mesh) {
+        if (!node || mesh.empty()) {
+            return;
+        }
+        auto const start = node->m_nBufferCount;
+        auto const needed = static_cast<unsigned int>(start) + static_cast<unsigned int>(mesh.size());
+        while (node->m_uBufferCapacity < needed) {
+            // drawing into a full buffer makes the node grow it, the segment itself is overwritten
+            auto const capacity = node->m_uBufferCapacity;
+            node->m_nBufferCount = static_cast<GLsizei>(capacity);
+            node->drawSegment(CCPoint(0.f, 0.f), CCPoint(1.f, 0.f), 1.f, { 1.f, 1.f, 1.f, 1.f });
+            node->m_nBufferCount = start;
+            if (node->m_uBufferCapacity <= capacity) {
+                return;
+            }
+        }
+        if (!node->m_pBuffer) {
+            return;
+        }
+        auto channel = [](float value) {
+            return static_cast<GLubyte>(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
+        };
+        auto* out = node->m_pBuffer + start;
+        for (auto const& vertex : mesh) {
+            out->vertices.x = vertex.point.x;
+            out->vertices.y = vertex.point.y;
+            out->colors.r = channel(vertex.color.r);
+            out->colors.g = channel(vertex.color.g);
+            out->colors.b = channel(vertex.color.b);
+            out->colors.a = channel(vertex.color.a);
+            out->texCoords.u = 0.f;
+            out->texCoords.v = 0.f;
+            ++out;
+        }
+        node->m_nBufferCount = static_cast<GLsizei>(needed);
+        node->m_bDirty = true;
+    }
+
+    // the outline of a rounded rectangle that can be asked for at any distance from its edge
+    struct Contour {
+        struct Point {
+            CCPoint corner;
+            CCPoint outward;
+            CCPoint normal;
+        };
+
+        std::vector<Point> points;
+        CCPoint center;
+        float radius = 0.f;
+
+        Contour(CCRect const& rect, float cornerRadius, float reach = 0.f) {
+            radius = std::clamp(cornerRadius, 0.f, std::min(rect.size.width, rect.size.height) * 0.5f);
+            center = CCPoint(rect.getMidX(), rect.getMidY());
+            int const steps = std::clamp(static_cast<int>(std::ceil(std::sqrt(radius + reach) * 2.2f)), 3, 20);
+            constexpr float QUARTER = 1.57079632679489661923f;
+            points.reserve(static_cast<size_t>(4 * (steps + 1)));
+            for (int quarter = 0; quarter < 4; ++quarter) {
+                float const sideX = quarter == 0 || quarter == 3 ? 1.f : -1.f;
+                float const sideY = quarter < 2 ? 1.f : -1.f;
+                CCPoint const corner(
+                    sideX > 0.f ? rect.getMaxX() - radius : rect.getMinX() + radius,
+                    sideY > 0.f ? rect.getMaxY() - radius : rect.getMinY() + radius
+                );
+                for (int step = 0; step <= steps; ++step) {
+                    float const angle = QUARTER * (static_cast<float>(quarter) + static_cast<float>(step) / static_cast<float>(steps));
+                    points.push_back({ corner, CCPoint(sideX, sideY), CCPoint(std::cos(angle), std::sin(angle)) });
+                }
+            }
+        }
+
+        CCPoint at(size_t index, float distance) const {
+            auto const& point = points[index % points.size()];
+            float const reach = radius + distance;
+            // further inside than the corner is round, the outline is a plain rectangle
+            auto const& direction = reach >= 0.f ? point.normal : point.outward;
+            return CCPoint(point.corner.x + direction.x * reach, point.corner.y + direction.y * reach);
+        }
+    };
+
+    template <class Color>
+    void addVertex(Mesh& mesh, CCPoint const& point, float opacity, Color const& colorAt) {
+        ccColor4F color = colorAt(point);
+        color.a *= opacity;
+        mesh.push_back({ point, color });
+    }
+
+    // the strip between two distances from the edge, blending from one opacity to the other
+    template <class Color>
+    void addBand(Mesh& mesh, Contour const& contour, float outer, float outerOpacity, float inner, float innerOpacity, Color const& colorAt) {
+        for (size_t index = 0; index < contour.points.size(); ++index) {
+            CCPoint const a = contour.at(index, outer);
+            CCPoint const b = contour.at(index + 1, outer);
+            CCPoint const c = contour.at(index + 1, inner);
+            CCPoint const d = contour.at(index, inner);
+            addVertex(mesh, a, outerOpacity, colorAt);
+            addVertex(mesh, b, outerOpacity, colorAt);
+            addVertex(mesh, c, innerOpacity, colorAt);
+            addVertex(mesh, a, outerOpacity, colorAt);
+            addVertex(mesh, c, innerOpacity, colorAt);
+            addVertex(mesh, d, innerOpacity, colorAt);
+        }
+    }
+
+    template <class Color>
+    void addFill(Mesh& mesh, CCRect const& rect, float radius, Color const& colorAt, float softness = EDGE_SOFTNESS) {
+        Contour const contour(rect, radius);
+        float const soft = std::min(softness, std::min(rect.size.width, rect.size.height) * 0.9f) * 0.5f;
+        for (size_t index = 0; index < contour.points.size(); ++index) {
+            addVertex(mesh, contour.center, 1.f, colorAt);
+            addVertex(mesh, contour.at(index, -soft), 1.f, colorAt);
+            addVertex(mesh, contour.at(index + 1, -soft), 1.f, colorAt);
+        }
+        addBand(mesh, contour, soft, 0.f, -soft, 1.f, colorAt);
+    }
+
+    template <class Color>
+    void addStroke(Mesh& mesh, CCRect const& rect, float radius, float width, Color const& colorAt) {
+        Contour const contour(rect, radius);
+        float const soft = EDGE_SOFTNESS * 0.5f;
+        float const half = std::max(width * 0.5f, soft);
+        addBand(mesh, contour, half + soft, 0.f, half - soft, 1.f, colorAt);
+        addBand(mesh, contour, half - soft, 1.f, soft - half, 1.f, colorAt);
+        addBand(mesh, contour, soft - half, 1.f, -half - soft, 0.f, colorAt);
+    }
+
+    // a colour that runs from left to right across a span. it is linear, so blending it between
+    // the corner points of a triangle gives the exact colour everywhere in between
+    struct Sweep {
+        ccColor3B from;
+        ccColor3B to;
+        float left;
+        float width;
+        float alpha;
+
+        ccColor4F operator()(CCPoint const& point) const {
+            float const t = std::clamp((point.x - left) / std::max(width, 0.01f), 0.f, 1.f);
+            auto channel = [t](GLubyte a, GLubyte b) {
+                return (static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * t) / 255.f;
+            };
+            return { channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), alpha };
+        }
+    };
+
+    // light that leaves the edge of a rounded rectangle and fades out over the reach. the inset is
+    // how far it starts under the shape, so the two never show a gap between them
+    void drawSoftGlow(CCDrawNode* node, CCRect const& rect, float radius, float reach, ccColor3B from, ccColor3B to, float alpha, float inset = 4.f) {
+        if (!node || reach <= 0.f || alpha <= 0.f) {
+            return;
+        }
+        constexpr int LEVELS = 12;
+        Sweep const sweep{ from, to, rect.getMinX() - reach, rect.size.width + reach * 2.f, alpha };
+        Contour const contour(rect, radius, reach);
+        auto fade = [](int level) {
+            return std::pow(1.f - static_cast<float>(level) / static_cast<float>(LEVELS), 2.2f);
+        };
+        Mesh mesh;
+        if (inset > 0.f) {
+            addBand(mesh, contour, 0.f, 1.f, -inset, 1.f, sweep);
+        }
+        for (int level = 0; level < LEVELS; ++level) {
+            float const step = reach / static_cast<float>(LEVELS);
+            addBand(mesh, contour, step * static_cast<float>(level + 1), fade(level + 1), step * static_cast<float>(level), fade(level), sweep);
+        }
+        addMesh(node, mesh);
+    }
+
+    void drawDisc(CCDrawNode* node, CCPoint const& center, float radius, ccColor4F fill, float borderWidth = 0.f, ccColor4F border = { 0.f, 0.f, 0.f, 0.f }) {
+        drawCurvedRectFlat(node, CCRect(center.x - radius, center.y - radius, radius * 2.f, radius * 2.f), radius, fill, border, borderWidth);
+    }
+
+    // a fine line that is brightest along its middle and fades out to the sides and past its ends
+    void addSoftLine(Mesh& mesh, CCPoint const& from, CCPoint const& to, float halfWidth, ccColor4F color) {
+        float const dx = to.x - from.x;
+        float const dy = to.y - from.y;
+        float const length = std::sqrt(dx * dx + dy * dy);
+        if (length < 0.01f) {
+            return;
+        }
+        CCPoint const along(dx / length * halfWidth, dy / length * halfWidth);
+        ccColor4F const clear = { color.r, color.g, color.b, 0.f };
+        for (float side : { -1.f, 1.f }) {
+            CCPoint const out(-along.y * side, along.x * side);
+            MeshVertex const start{ from, color };
+            MeshVertex const end{ to, color };
+            MeshVertex const startSide{ CCPoint(from.x + out.x, from.y + out.y), clear };
+            MeshVertex const endSide{ CCPoint(to.x + out.x, to.y + out.y), clear };
+            MeshVertex const startTip{ CCPoint(from.x - along.x, from.y - along.y), clear };
+            MeshVertex const endTip{ CCPoint(to.x + along.x, to.y + along.y), clear };
+            mesh.insert(mesh.end(), { start, end, startSide, end, endSide, startSide, start, startSide, startTip, end, endSide, endTip });
+        }
+    }
+
+    // six arms that each carry a pair of twigs, like the snowflake sign
+    void addSnowflake(Mesh& mesh, CCPoint const& center, float reach, float angle, ccColor4F color) {
+        constexpr float SIXTH = 1.04719755f;
+        float const halfWidth = std::max(0.55f, reach * 0.12f);
+        auto from = [](CCPoint const& origin, float direction, float distance) {
+            return CCPoint(origin.x + std::cos(direction) * distance, origin.y + std::sin(direction) * distance);
+        };
+        for (int arm = 0; arm < 6; ++arm) {
+            float const direction = angle + SIXTH * static_cast<float>(arm);
+            // the arms start next to the middle: on top of each other they make a glaring dot
+            addSoftLine(mesh, from(center, direction, halfWidth), from(center, direction, reach), halfWidth, color);
+            CCPoint const fork = from(center, direction, reach * 0.52f);
+            for (float side : { -1.f, 1.f }) {
+                float const twig = direction + side * SIXTH * 0.85f;
+                addSoftLine(mesh, from(fork, twig, halfWidth), from(fork, twig, reach * 0.36f), halfWidth * 0.85f, color);
+            }
+        }
+    }
+
+    // the shadow and the light of a card that opens on top of the panel
+    void drawSheetGlow(CCDrawNode* node, float width, float height) {
+        CCRect const rect(0.f, 0.f, width, height);
+        ccColor3B const black = color3(0, 0, 0);
+        drawSoftGlow(node, rect, 14.f, 20.f, black, black, 0.45f, 6.f);
+        drawSoftGlow(node, rect, 14.f, 14.f, accentColor(), gradientThemeActive() ? secondaryColor() : accentColor(), 0.22f, 6.f);
+    }
+
+    // end of the smooth shapes
+
+    // a value on a spring: it runs past its target, swings back and settles
+    struct Spring {
+        float value = 0.f;
+        float velocity = 0.f;
+
+        // false once it rests. the limit is how far past the target it may swing
+        bool step(float target, float stiffness, float damping, float dt, float limit, float rest) {
+            if (value == target && velocity == 0.f) {
+                return false;
+            }
+            int const steps = std::max(1, static_cast<int>(std::ceil(dt * 240.f)));
+            float const slice = dt / static_cast<float>(steps);
+            for (int index = 0; index < steps; ++index) {
+                velocity += ((target - value) * stiffness - velocity * damping) * slice;
+                value += velocity * slice;
+                // far enough past the target: turn around here. only the speed is taken away, so
+                // a target that changes in the middle of a swing never makes it jump
+                if ((value - target) * velocity > 0.f && std::abs(value - target) > limit) {
+                    velocity = 0.f;
+                }
+            }
+            if (std::abs(target - value) < rest && std::abs(velocity) < rest * 12.f) {
+                value = target;
+                velocity = 0.f;
+            }
+            return true;
+        }
+    };
+
+    // a small, soft bounce back to its own size
+    void jiggleNode(CCNode* node) {
+        if (!node) {
+            return;
+        }
+        node->stopAllActions();
+        node->runAction(CCSequence::create(
+            CCEaseOut::create(CCScaleTo::create(0.09f, 1.03f), 2.f),
+            CCEaseInOut::create(CCScaleTo::create(0.12f, 1.f), 2.f),
+            nullptr
+        ));
+    }
+
     // The logo ships as a single lavender app icon. Tinting it in a shader keeps
     // one PNG but lets it follow the active theme (including a live theme switch or
     // a custom accent color) instead of baking a recolored copy per theme.
@@ -4455,13 +4850,15 @@ finally {
         "varying vec4 v_color;\n"
         "uniform sampler2D CC_Texture0;\n"
         "uniform vec3 u_tint;\n"
+        "uniform vec3 u_tint2;\n"
         "uniform float u_premultiplied;\n"
         "void main() {\n"
         "  vec4 texel = texture2D(CC_Texture0, v_texCoord);\n"
         "  float lum = max(texel.r, max(texel.g, texel.b)) / max(texel.a, 0.01);\n"
         "  float shade = mix(0.10, 1.0, smoothstep(0.12, 0.68, lum));\n"
         "  float alpha = texel.a * v_color.a;\n"
-        "  gl_FragColor = vec4(u_tint * shade * mix(1.0, alpha, u_premultiplied), alpha);\n"
+        "  vec3 tint = mix(u_tint, u_tint2, clamp((v_texCoord.x + v_texCoord.y) * 0.5, 0.0, 1.0));\n"
+        "  gl_FragColor = vec4(tint * shade * mix(1.0, alpha, u_premultiplied), alpha);\n"
         "}\n";
 
     // building the program is queued onto a main thread tick and never done from a constructor:
@@ -4522,9 +4919,9 @@ finally {
     // CCSprite that recolors the logo art to the theme accent every frame it draws.
     class ThemedLogo : public CCSprite {
     public:
-        static ThemedLogo* create() {
+        static ThemedLogo* create(char const* file) {
             auto* node = new ThemedLogo();
-            if (node && node->init()) {
+            if (node && node->initWithArt(file)) {
                 node->autorelease();
                 return node;
             }
@@ -4532,8 +4929,8 @@ finally {
             return nullptr;
         }
 
-        bool init() override {
-            if (!CCSprite::initWithFile("afterflow-logo.png"_spr)) {
+        bool initWithArt(char const* file) {
+            if (!CCSprite::initWithFile(file)) {
                 return false;
             }
             // the tint program is not built here. this node is constructed while the deck is being
@@ -4574,6 +4971,10 @@ finally {
                 auto* program = getShaderProgram();
                 program->use();
                 program->setUniformLocationWith3fv(m_tintLocation, tint, 1);
+                // gradient themes sweep the mark the same way as the name next to it
+                ccColor3B const end = gradientThemeActive() ? secondaryColor() : accent;
+                GLfloat tintEnd[3] = { end.r / 255.f, end.g / 255.f, end.b / 255.f };
+                program->setUniformLocationWith3fv(m_tintEndLocation, tintEnd, 1);
                 // the blend mode decides whether the colour has to carry the alpha already
                 program->setUniformLocationWith1f(m_premultipliedLocation, getBlendFunc().src == GL_ONE ? 1.f : 0.f);
             }
@@ -4592,6 +4993,7 @@ finally {
             }
             m_stockProgram = getShaderProgram();
             m_tintLocation = program->getUniformLocationForName("u_tint");
+            m_tintEndLocation = program->getUniformLocationForName("u_tint2");
             m_premultipliedLocation = program->getUniformLocationForName("u_premultiplied");
             m_hasShader = true;
         }
@@ -4599,13 +5001,20 @@ finally {
         bool m_hasShader = false;
         CCGLProgram* m_stockProgram = nullptr; // owned by the shader cache
         GLint m_tintLocation = -1;
+        GLint m_tintEndLocation = -1;
         GLint m_premultipliedLocation = -1;
     };
 
+    // corner radius of the logo tile, as a share of its size
+    constexpr float LOGO_CORNER = 0.19f;
+
     CCSprite* makeLogoMark(float size) {
-        CCSprite* sprite = ThemedLogo::create();
+        // a picture shrunk to a small part of its size flickers and looks jagged, so the small
+        // logos have their own file
+        char const* const file = size <= 40.f ? "afterflow-logo-small.png"_spr : "afterflow-logo.png"_spr;
+        CCSprite* sprite = ThemedLogo::create(file);
         if (!sprite) {
-            sprite = CCSprite::create("afterflow-logo.png"_spr);
+            sprite = CCSprite::create(file);
         }
         if (!sprite) {
             return nullptr;
@@ -4622,23 +5031,18 @@ finally {
         auto* node = CCNode::create();
         node->setContentSize(CCSize(size, size));
         node->setAnchorPoint(CCPoint(0.5f, 0.5f));
-        if (auto* glow = makeDrawNode(); glow) {
-            bool const gradient = gradientThemeActive();
-            for (int ring = 4; ring >= 1; --ring) {
-                float const spread = size * 0.06f * static_cast<float>(ring);
-                int const alpha = (8 + (4 - ring) * 5) * (gradient ? 2 : 1);
-                ccColor3B const glowColor = gradient
-                    ? gradientAccentColor(static_cast<float>(4 - ring) / 3.f)
-                    : accentColor();
-                glow->drawCircle(
-                    CCPoint(size * 0.5f, size * 0.5f),
-                    size * 0.5f + spread,
-                    color4(glowColor, alpha),
-                    0.f,
-                    color4(0, 0, 0, 0),
-                    40
-                );
-            }
+        if (auto* glow = makeDrawNode()) {
+            // the light follows the shape of the tile instead of being a disc behind it
+            drawSoftGlow(
+                glow,
+                CCRect(0.f, 0.f, size, size),
+                size * LOGO_CORNER,
+                size * 0.42f,
+                accentColor(),
+                gradientThemeActive() ? secondaryColor() : accentColor(),
+                0.42f,
+                size * 0.1f
+            );
             node->addChild(glow, 0);
         }
         if (auto* sprite = makeLogoMark(size)) {
@@ -4676,18 +5080,19 @@ finally {
             if (auto* wideGlow = makeLabel(glyph, true, scale * 1.18f, gradient ? letter : accentColor())) {
                 wideGlow->setAnchorPoint(CCPoint(0.5f, 0.5f));
                 wideGlow->setPosition(CCPoint(centerX, 0.f));
-                wideGlow->setOpacity(gradient ? 46 : 26);
+                wideGlow->setOpacity(gradient ? 24 : 20);
                 root->addChild(wideGlow, 0);
             }
             if (auto* nearGlow = makeLabel(glyph, true, scale * 1.08f, gradient ? letter : accentColor())) {
                 nearGlow->setAnchorPoint(CCPoint(0.5f, 0.5f));
                 nearGlow->setPosition(CCPoint(centerX, 0.f));
-                nearGlow->setOpacity(gradient ? 96 : 64);
+                nearGlow->setOpacity(gradient ? 52 : 44);
                 root->addChild(nearGlow, 1);
             }
             root->addChild(main, 2);
             cursor += width;
         }
+        root->setContentSize(CCSize(cursor, 0.f));
         return root;
     }
 
@@ -4695,53 +5100,14 @@ finally {
         if (!node || rect.size.width <= 0.f || rect.size.height <= 0.f) {
             return;
         }
-        float left = rect.getMinX();
-        float right = rect.getMaxX();
-        float bottom = rect.getMinY();
-        float top = rect.getMaxY();
-        radius = std::clamp(radius, 0.f, std::min(rect.size.width, rect.size.height) * 0.5f);
-        if (radius <= 0.01f) {
-            CCPoint points[4] = {
-                CCPoint(left, bottom),
-                CCPoint(right, bottom),
-                CCPoint(right, top),
-                CCPoint(left, top),
-            };
-            node->drawPolygon(points, 4, fill, borderWidth, border);
-            return;
+        Mesh mesh;
+        if (fill.a > 0.f) {
+            addFill(mesh, rect, radius, [&](CCPoint const&) { return fill; });
         }
-
-        constexpr int SEGMENTS = 20;
-        constexpr float PI = 3.14159265358979323846f;
-        CCPoint points[4 * (SEGMENTS + 1)];
-        int count = 0;
-        auto addArc = [&](float centerX, float centerY, float startAngle, float endAngle) {
-            for (int index = 0; index <= SEGMENTS; ++index) {
-                float angle = startAngle + (endAngle - startAngle) * static_cast<float>(index) / static_cast<float>(SEGMENTS);
-                points[count++] = CCPoint(centerX + std::cos(angle) * radius, centerY + std::sin(angle) * radius);
-            }
-        };
-        addArc(right - radius, bottom + radius, -PI * 0.5f, 0.f);
-        addArc(right - radius, top - radius, 0.f, PI * 0.5f);
-        addArc(left + radius, top - radius, PI * 0.5f, PI);
-        addArc(left + radius, bottom + radius, PI, PI * 1.5f);
-        CCPoint filtered[4 * (SEGMENTS + 1)];
-        int filteredCount = 0;
-        auto isNear = [](CCPoint const& first, CCPoint const& second) {
-            return std::abs(first.x - second.x) < 0.05f && std::abs(first.y - second.y) < 0.05f;
-        };
-        for (int index = 0; index < count; ++index) {
-            if (filteredCount == 0 || !isNear(points[index], filtered[filteredCount - 1])) {
-                filtered[filteredCount++] = points[index];
-            }
+        if (border.a > 0.f && borderWidth > 0.01f) {
+            addStroke(mesh, rect, radius, borderWidth, [&](CCPoint const&) { return border; });
         }
-        if (filteredCount > 1 && isNear(filtered[0], filtered[filteredCount - 1])) {
-            --filteredCount;
-        }
-        if (filteredCount < 3) {
-            return;
-        }
-        node->drawPolygon(filtered, static_cast<unsigned int>(filteredCount), fill, borderWidth, border);
+        addMesh(node, mesh);
     }
 
     bool colorMatchesAccent(ccColor4F const& color) {
@@ -4755,99 +5121,18 @@ finally {
         if (!node || rect.size.width <= 0.f || rect.size.height <= 0.f || alpha <= 0) {
             return;
         }
-        float const left = rect.getMinX();
-        float const right = rect.getMaxX();
-        float const bottom = rect.getMinY();
-        float const top = rect.getMaxY();
-        float const r = std::clamp(radius, 0.f, std::min(rect.size.width, rect.size.height) * 0.5f);
-        int const segments = std::clamp(static_cast<int>(std::ceil(rect.size.width / 14.f)), 4, 48);
-        ccColor4F const none = { 0.f, 0.f, 0.f, 0.f };
-        auto edgeY = [&](float x, bool topEdge) {
-            if (r <= 0.01f) {
-                return topEdge ? top : bottom;
-            }
-            float dx = 0.f;
-            if (x < left + r) {
-                dx = (left + r) - x;
-            }
-            else if (x > right - r) {
-                dx = x - (right - r);
-            }
-            if (dx <= 0.f) {
-                return topEdge ? top : bottom;
-            }
-            float const curve = r - std::sqrt(std::max(0.f, r * r - dx * dx));
-            return topEdge ? top - curve : bottom + curve;
-        };
-        for (int index = 0; index < segments; ++index) {
-            float const x0 = left + rect.size.width * static_cast<float>(index) / static_cast<float>(segments);
-            float const x1 = left + rect.size.width * static_cast<float>(index + 1) / static_cast<float>(segments);
-            if (x1 - x0 <= 0.01f) {
-                continue;
-            }
-            // overlap the next slice by a fraction of a pixel: slices that only share an
-            // edge rasterize with hairline gaps at fractional boundaries, which showed up
-            // as vertical pinstripes across every classic gradient fill (worst on the deck
-            // shell, over a hundred slices wide). the overlap is covered by the next slice,
-            // so colours stay exact and only the gap disappears
-            float const x1Draw = index + 1 < segments ? x1 + 1.25f : x1;
-            CCPoint points[4] = {
-                CCPoint(x0, edgeY(x0, false)),
-                CCPoint(x1Draw, edgeY(x1, false)),
-                CCPoint(x1Draw, edgeY(x1, true)),
-                CCPoint(x0, edgeY(x0, true)),
-            };
-            float const t = (static_cast<float>(index) + 0.5f) / static_cast<float>(segments);
-            node->drawPolygon(points, 4, color4(mixColor(from, to, t), alpha), 0.f, none);
-        }
+        Mesh mesh;
+        addFill(mesh, rect, radius, Sweep{ from, to, rect.getMinX(), rect.size.width, static_cast<float>(alpha) / 255.f });
+        addMesh(node, mesh);
     }
 
     void drawGradientRoundedBorder(CCDrawNode* node, CCRect const& rect, float radius, ccColor3B from, ccColor3B to, int alpha, float width) {
         if (!node || rect.size.width <= 0.f || rect.size.height <= 0.f || alpha <= 0 || width <= 0.01f) {
             return;
         }
-        float const left = rect.getMinX();
-        float const right = rect.getMaxX();
-        float const bottom = rect.getMinY();
-        float const top = rect.getMaxY();
-        float const r = std::clamp(radius, 0.f, std::min(rect.size.width, rect.size.height) * 0.5f);
-        constexpr int ARC_STEPS = 18;
-        constexpr float PI = 3.14159265358979323846f;
-        std::vector<CCPoint> points;
-        points.reserve(4 * (ARC_STEPS + 1));
-        auto addArc = [&](float centerX, float centerY, float startAngle, float endAngle) {
-            for (int index = 0; index <= ARC_STEPS; ++index) {
-                float const angle = startAngle + (endAngle - startAngle) * static_cast<float>(index) / static_cast<float>(ARC_STEPS);
-                points.emplace_back(centerX + std::cos(angle) * r, centerY + std::sin(angle) * r);
-            }
-        };
-        addArc(right - r, bottom + r, -PI * 0.5f, 0.f);
-        addArc(right - r, top - r, 0.f, PI * 0.5f);
-        addArc(left + r, top - r, PI * 0.5f, PI);
-        addArc(left + r, bottom + r, PI, PI * 1.5f);
-        if (points.size() < 2) {
-            return;
-        }
-        auto drawPass = [&](float lineWidth, int passAlpha) {
-            for (size_t index = 0; index < points.size(); ++index) {
-                CCPoint const& first = points[index];
-                CCPoint const& second = points[(index + 1) % points.size()];
-                float const dx = second.x - first.x;
-                float const dy = second.y - first.y;
-                if (dx * dx + dy * dy < 0.0025f) {
-                    continue;
-                }
-                float const t = std::clamp(((first.x + second.x) * 0.5f - left) / rect.size.width, 0.f, 1.f);
-                ccColor4F const segmentColor = color4(mixColor(from, to, t), passAlpha);
-                node->drawSegment(first, second, lineWidth, segmentColor);
-                // cocos segments have square caps and no joints, so every vertex used to
-                // notch the stroke; a dot at each vertex fills the join and the corners
-                // read as one continuous curve
-                node->drawCircle(first, lineWidth * 0.5f, segmentColor, 0.f, segmentColor, 10);
-            }
-        };
-        drawPass(width + 2.f, std::max(1, alpha * 15 / 100));
-        drawPass(width, alpha);
+        Mesh mesh;
+        addStroke(mesh, rect, radius, width, Sweep{ from, to, rect.getMinX(), rect.size.width, static_cast<float>(alpha) / 255.f });
+        addMesh(node, mesh);
     }
 
     void drawGradientCurvedRectFlat(
@@ -4961,11 +5246,11 @@ finally {
             "const float A = 0.7; const float B = 2.3; const float C = 5.2; const float D = 6.9; const float FPOW = 1.0;\n"
             "const float NOISE = 0.0;\n" // grain removed: clean iOS glass
             "const float GLOW_WEIGHT = 0.3; const float GLOW_BIAS = 0.0; const float GLOW_EDGE0 = 0.06; const float GLOW_EDGE1 = 0.0;\n"
+            // the same measure as along the straight sides, so the corner joins them without a step.
+            // dividing by the slope instead jumped at the join and showed as a square in each corner
             "float sdSuperellipse(vec2 p, float n, float r) {\n"
             "  vec2 a = abs(p);\n"
-            "  float num = pow(a.x, n) + pow(a.y, n) - pow(r, n);\n"
-            "  float den = n * sqrt(pow(a.x, 2.0 * n - 2.0) + pow(a.y, 2.0 * n - 2.0)) + 0.00001;\n"
-            "  return num / den;\n"
+            "  return pow(pow(a.x, n) + pow(a.y, n), 1.0 / n) - r;\n"
             "}\n"
             "float sdShape(vec2 p) {\n"
             "  vec2 q = abs(p) - (u_size * 0.5 - vec2(u_radius));\n"
@@ -5506,58 +5791,6 @@ finally {
         }
     }
 
-    // polygon approximation of the glass, used only when the shaders cannot be built
-    void drawGlassFallback(CCDrawNode* node, CCRect const& rect, float radius, ccColor4F fill, ccColor4F border, float borderWidth) {
-        float const x = rect.origin.x;
-        float const y = rect.origin.y;
-        float const w = rect.size.width;
-        float const h = rect.size.height;
-        float const minSide = std::min(w, h);
-        float const r = std::clamp(std::max(radius, minSide * 0.34f), 0.f, minSide * 0.5f);
-        ccColor4F const none = { 0.f, 0.f, 0.f, 0.f };
-        float const weight = std::clamp(fill.a * 6.f, 0.55f, 1.f);
-
-        drawCurvedRectFlat(node, rect, r, fill, none, 0.f);
-        if (minSide >= 16.f) {
-            drawCurvedRectFlat(node, CCRect(x + 1.5f, y + 1.5f, w - 3.f, h * 0.46f), std::max(r - 1.5f, 0.f), { 0.f, 0.f, 0.f, 0.10f * weight }, none, 0.f);
-            // crisp highlight along the top edge: the tell-tale of a glass surface
-            node->drawSegment(
-                CCPoint(x + r * 0.9f, y + h - 0.9f),
-                CCPoint(x + w - r * 0.9f, y + h - 0.9f),
-                1.4f,
-                { 1.f, 1.f, 1.f, 0.34f * weight }
-            );
-            float const bands[3] = { 0.52f, 0.30f, 0.13f };
-            for (float band : bands) {
-                float bandHeight = h * band;
-                drawCurvedRectFlat(
-                    node,
-                    CCRect(x + 1.5f, y + h - 1.5f - bandHeight, w - 3.f, bandHeight),
-                    std::min(std::max(r - 1.5f, 0.f), bandHeight * 0.5f),
-                    { 1.f, 1.f, 1.f, 0.055f * weight },
-                    none,
-                    0.f
-                );
-            }
-        }
-        float const rimAlpha = std::clamp(border.a * 1.15f + 0.10f, 0.20f, 0.85f);
-        ccColor4F rim = { border.r * 0.45f + 0.55f, border.g * 0.45f + 0.55f, border.b * 0.45f + 0.55f, rimAlpha };
-        drawCurvedRectFlat(node, rect, r, none, rim, std::max(borderWidth, 1.f));
-        if (minSide >= 24.f) {
-            drawCurvedRectFlat(node, CCRect(x + 2.4f, y + 2.4f, w - 4.8f, h - 4.8f), std::max(r - 2.4f, 0.f), none, { 1.f, 1.f, 1.f, 0.06f }, 1.f);
-        }
-        if (w >= 40.f && h >= 20.f) {
-            node->drawSegment(CCPoint(x + r * 0.9f, y + h - 1.4f), CCPoint(x + w * 0.55f, y + h - 1.4f), 0.7f, { 1.f, 1.f, 1.f, 0.30f * weight });
-            auto edge = secondaryColor();
-            node->drawSegment(
-                CCPoint(x + w * 0.52f, y + 1.4f),
-                CCPoint(x + w - r * 0.9f, y + 1.4f),
-                0.7f,
-                { edge.r / 255.f, edge.g / 255.f, edge.b / 255.f, 0.28f * weight }
-            );
-        }
-    }
-
     bool glassIsLive() {
         return getUIGlass() && glass::programsReady();
     }
@@ -5664,6 +5897,21 @@ finally {
 
     CCRect customRemoveRect() {
         return CCRect(CONTENT_X + 352.f, 33.f, 88.f, 30.f);
+    }
+
+    constexpr float BUTTON_ICON_SIZE = 16.f;
+
+    // centers an icon and the text next to it in a button as one group
+    void placeIconLabel(CCRect const& rect, CCSprite* icon, CCLabelBMFont* label) {
+        constexpr float GAP = 6.f;
+        float const iconWidth = icon ? BUTTON_ICON_SIZE + GAP : 0.f;
+        fitLabelToWidth(label, rect.size.width - iconWidth - 18.f);
+        float const labelWidth = label->getContentSize().width * label->getScale();
+        float const left = rect.getMidX() - (iconWidth + labelWidth) * 0.5f;
+        if (icon) {
+            icon->setPosition(CCPoint(left + BUTTON_ICON_SIZE * 0.5f, rect.getMidY()));
+        }
+        label->setPosition(CCPoint(left + iconWidth + labelWidth * 0.5f, rect.getMidY()));
     }
 
     CCRect stageRenameRect() {
@@ -5821,24 +6069,6 @@ finally {
         return CCRect(card.getMinX() + 8.f, card.getMinY() + 10.f, card.size.width - 16.f, card.size.height - 78.f);
     }
 
-    CCRect creditsRect() {
-        return CCRect(CONTENT_RIGHT - 88.f, SETTINGS_HEADER_Y - 12.f, 88.f, 24.f);
-    }
-
-    CCRect creditsCardRect() {
-        return CCRect(
-            (DECK_WIDTH - CREDITS_CARD_WIDTH) * 0.5f,
-            (DECK_HEIGHT - CREDITS_CARD_HEIGHT) * 0.5f,
-            CREDITS_CARD_WIDTH,
-            CREDITS_CARD_HEIGHT
-        );
-    }
-
-    CCRect creditsCloseRect() {
-        auto card = creditsCardRect();
-        return CCRect(card.getMaxX() - 46.f, card.getMaxY() - 46.f, 30.f, 30.f);
-    }
-
     CCRect configButtonRect(int index) {
         float const x = CONTENT_X + static_cast<float>(index) * (CONFIG_BUTTON_WIDTH + CONFIG_BUTTON_GAP);
         return CCRect(x, CONFIG_BUTTON_Y - CONFIG_BUTTON_HEIGHT * 0.5f, CONFIG_BUTTON_WIDTH, CONFIG_BUTTON_HEIGHT);
@@ -5893,6 +6123,22 @@ finally {
 
     CCRect shadowToggleRect() {
         return settingsCellRect(4);
+    }
+
+    bool isTerminalButtonShown() {
+        return isTerminalEnabled() && (!isMobileHost() || desktopControlsActive());
+    }
+
+    CCRect modListRect() {
+        // under the config buttons and as wide as one of them: next to the terminal button, or in
+        // its place without it
+        float const left = isTerminalButtonShown() ? TERMINAL_X + TERMINAL_WIDTH + CONFIG_BUTTON_GAP : CONTENT_X;
+        return CCRect(left, TERMINAL_Y, CONFIG_BUTTON_WIDTH, TERMINAL_HEIGHT);
+    }
+
+    CCRect modListSwitchRect() {
+        auto const rect = modListRect();
+        return CCRect(rect.getMaxX() - 32.f, rect.getMidY() - 7.f, 24.f, 14.f);
     }
 
     CCRect terminalRect() {
@@ -5969,10 +6215,10 @@ finally {
 
     std::string keybindOwnerName(Keybind const& candidate, std::string const& ignoredSetting) {
         if (ignoredSetting != KEYBIND_STAGE && keybindOnSetting(KEYBIND_STAGE, candidate)) {
-            return "cycle stages";
+            return tr("cycle stages");
         }
         if (ignoredSetting != KEYBIND_TERMINAL && keybindOnSetting(KEYBIND_TERMINAL, candidate)) {
-            return "control panel";
+            return tr("control panel");
         }
         for (int stageIndex = 0; stageIndex < STAGE_TABLE_SIZE + CUSTOM_STAGE_LIMIT; ++stageIndex) {
             auto settingName = stageKeySetting(stageIndex);
@@ -6095,35 +6341,6 @@ finally {
 
     // value labels now swap in place without a scale pop
 
-    CCNode* makeStepButton(CCNode* parent, CCRect const& rect, bool pointsForward) {
-        auto* button = CCNode::create();
-        button->setContentSize(CCSize(rect.size.width, rect.size.height));
-        button->setAnchorPoint(CCPoint(0.5f, 0.5f));
-        button->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
-
-        auto* background = makeDrawNode();
-
-        float midX = rect.size.width * 0.5f;
-        float midY = rect.size.height * 0.5f;
-        drawCurvedRect(
-            background,
-            CCRect(0.f, 0.f, rect.size.width, rect.size.height),
-            6.f,
-            panelTint(6),
-            panelTint(18),
-            1.f
-        );
-
-        CCPoint top = CCPoint(pointsForward ? midX - 3.5f : midX + 3.5f, midY + 8.f);
-        CCPoint tip = CCPoint(pointsForward ? midX + 4.5f : midX - 4.5f, midY);
-        CCPoint bottom = CCPoint(pointsForward ? midX - 3.5f : midX + 3.5f, midY - 8.f);
-        background->drawSegment(top, tip, 2.f, color4(softTextColor(), 245));
-        background->drawSegment(tip, bottom, 2.f, color4(softTextColor(), 245));
-        button->addChild(background);
-        parent->addChild(button, 4);
-        return button;
-    }
-
     // bytes of the codepoint that starts with this lead byte. counting characters instead of
     // bytes matters here: a cyrillic letter is two bytes, so a byte cut lands inside one and
     // leaves the label with nothing it can draw
@@ -6164,32 +6381,6 @@ finally {
             text = text.substr(start, end - start);
         }
         return text;
-    }
-
-    std::string fitLogLine(CCLabelBMFont* label, std::string text, float maxWidth) {
-        if (!label) {
-            return text;
-        }
-        label->setString(uiText(text).c_str());
-        if (label->getContentSize().width * label->getScale() <= maxWidth) {
-            return text;
-        }
-        while (text.size() > 3) {
-            // drop a whole character, not a byte: half of a cyrillic letter draws as nothing,
-            // so it would just push the ellipsis around without shortening the line
-            size_t cut = text.size() - 1;
-            while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
-                --cut;
-            }
-            text.resize(cut);
-            std::string candidate = text + "...";
-            label->setString(uiText(candidate).c_str());
-            if (label->getContentSize().width * label->getScale() <= maxWidth) {
-                return candidate;
-            }
-        }
-        label->setString(uiText("").c_str());
-        return {};
     }
 
     // true when a log line belongs to one of the dimmed background groups. english is matched
@@ -6412,9 +6603,10 @@ finally {
         int const maxScroll = std::max(0, total - visible);
         float const progress = maxScroll > 0 ? std::clamp(scroll / static_cast<float>(maxScroll), 0.f, 1.f) : 0.f;
         float const thumbTop = top - (height - thumbH) * (1.f - progress);
-        float const x = track.getMidX();
-        node->drawSegment(CCPoint(x, bottom), CCPoint(x, top), 3.f, panelTint(20));
-        node->drawSegment(CCPoint(x, thumbTop - thumbH), CCPoint(x, thumbTop), 3.f, color4(accentColor(), 150));
+        ccColor4F const none = { 0.f, 0.f, 0.f, 0.f };
+        float const width = track.size.width;
+        drawCurvedRectFlat(node, track, width * 0.5f, panelTint(22), none, 0.f);
+        drawCurvedRectFlat(node, CCRect(track.getMinX(), thumbTop - thumbH, width, thumbH), width * 0.5f, color4(accentColor(), 200), none, 0.f);
     }
 
     template <class T>
@@ -6604,7 +6796,6 @@ finally {
         }), TF_CUSTOM, false, TF_CUSTOM, TF_SLIDER });
         steps.push_back({ tr("settings tab"), -1, build({
             "pick a theme to change the panel colors.",
-            "credits (top right) shows who helped make this.",
             "export copies your tuning as json, import loads it back.",
         }), TF_TAB2, true, TF_SWATCHES, TF_CONFIG });
         steps.push_back({ tr("pick your style"), 2, build({
@@ -6796,7 +6987,6 @@ finally {
             OrbAuto,
             ReplayTutorial,
             CheckUpdates,
-            Credits,
             ModeIcon,
             ModeIconAdd,
             StageAdd,
@@ -6817,8 +7007,6 @@ finally {
         void buildDeck();
         void applyTab();
         void applyTheme(int index);
-        void buildCreditsLayer();
-        void closeCreditsLayer();
         void buildLogLayer();
         void closeLogLayer();
         void exportConfig();
@@ -6956,6 +7144,8 @@ finally {
         bool m_tutClosing = false;
         float m_tabIndY = -1.f;
         float m_tabIndVel = 0.f;
+        // how far the panel has popped open
+        Spring m_deckPop{ 1.f, 0.f };
         float m_tabGrab = 0.f;
         float m_tabSlotMix[TAB_COUNT] = { -1.f, -1.f, -1.f, -1.f, -1.f };
         float m_tabLabelBaseScale[TAB_COUNT] = { 1.f, 1.f, 1.f, 1.f, 1.f };
@@ -6993,6 +7183,13 @@ finally {
         CCLabelBMFont* m_shadowToggleLabel = nullptr;
         CCLabelBMFont* m_shadowToggleValueLabel = nullptr;
         CCSprite* m_shadowToggleIcon = nullptr;
+        CCLabelBMFont* m_modListLabel = nullptr;
+        CCDrawNode* m_modListSwitch = nullptr;
+        // where the knob is: 0 is off, 1 is on. below 0 it has not been placed yet
+        float m_modListSwitchMix = -1.f;
+        float m_modListSwitchVel = 0.f;
+        void drawModListSwitch();
+        void toggleModListEntry();
         CCLabelBMFont* m_settingsNameLabels[SETTINGS_CELL_COUNT] = {};
         CCSprite* m_settingsIcons[SETTINGS_CELL_COUNT] = {};
         CCLabelBMFont* m_settingsValueLabels[SETTINGS_CELL_COUNT] = {};
@@ -7027,8 +7224,6 @@ finally {
         CCNode* m_exportButton = nullptr;
         CCNode* m_tutorialButton = nullptr;
         CCNode* m_updateButton = nullptr;
-        CCNode* m_creditsButton = nullptr;
-        CCNode* m_creditsLayer = nullptr;
         CCNode* m_logLayer = nullptr;
         CCNode* m_logExpandButton = nullptr;
         CCLabelBMFont* m_logViewLines[LOG_VIEW_ROW_COUNT] = {};
@@ -7068,6 +7263,8 @@ finally {
         CCTouch* m_panelTouch = nullptr;
         float m_stageSelX = 0.f;
         float m_stageSelW = 0.f;
+        float m_stageSelVelX = 0.f;
+        float m_stageSelVelW = 0.f;
         float m_stageSelTargetX = 0.f;
         float m_stageSelTargetW = 0.f;
         int m_stageSelSlot = -1;
@@ -7251,6 +7448,8 @@ finally {
         m_shadowToggleLabel = nullptr;
         m_shadowToggleValueLabel = nullptr;
         m_shadowToggleIcon = nullptr;
+        m_modListLabel = nullptr;
+        m_modListSwitch = nullptr;
         m_settingsHintLabel = nullptr;
         m_settingsBar = nullptr;
         m_themeSwatches = nullptr;
@@ -7260,8 +7459,6 @@ finally {
         m_exportButton = nullptr;
         m_tutorialButton = nullptr;
         m_updateButton = nullptr;
-        m_creditsButton = nullptr;
-        m_creditsLayer = nullptr;
         m_logExpandButton = nullptr;
         m_logLayer = nullptr;
         m_logViewTitleLabel = nullptr;
@@ -7352,79 +7549,34 @@ finally {
             );
         bool const gradientTheme = gradientThemeActive();
 
+        // the shadow and the light around the panel sit in their own node underneath it, so neither
+        // of them can tint what is inside
+        CCRect const deckRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT);
+        if (auto* surround = makeDrawNode()) {
+            ccColor3B const black = color3(0, 0, 0);
+            drawSoftGlow(surround, CCRect(0.f, -5.f, DECK_WIDTH, DECK_HEIGHT), DECK_RADIUS, 32.f, black, black, 0.45f, 10.f);
+            drawSoftGlow(
+                surround,
+                deckRect,
+                DECK_RADIUS,
+                gradientTheme ? 38.f : 26.f,
+                accentColor(),
+                gradientTheme ? secondaryColor() : accentColor(),
+                gradientTheme ? 0.72f : 0.3f,
+                8.f
+            );
+            m_deck->addChild(surround, 0);
+        }
         m_shell = makeDrawNode();
         m_deck->addChild(m_shell, 1);
-        // the shadow stays under the frosted backdrop so it never tints the glass itself; the
-        // shell is a rounded slab in every style now (the old chamfered corners read as blocks)
-        drawCurvedRectFlat(
-            m_shell,
-            CCRect(-6.f, -18.f, DECK_WIDTH + 12.f, DECK_HEIGHT + 18.f),
-            DECK_RADIUS + 6.f,
-            color4(0, 0, 0, 72),
-            none,
-            0.f
-        );
-        if (gradientTheme) {
-            // filled glow band around the slab: the rim outside the deck edge drawn as a
-            // quad strip between rounded-rect perimeters, in thin bands whose alpha ramps
-            // up toward the slab. filled (not stroked, not full-rect fills) so the band is
-            // solid with no segment gaps, no slice stripes, and nothing under the glass
-            // shell tinting the panel interior
-            auto perimeterPoints = [](float outset) {
-                float const left = -outset;
-                float const bottom = -outset;
-                float const right = DECK_WIDTH + outset;
-                float const top = DECK_HEIGHT + outset;
-                float const r = DECK_RADIUS + outset;
-                constexpr int STEPS = 24;
-                constexpr float PI = 3.14159265358979323846f;
-                std::vector<CCPoint> pts;
-                pts.reserve(4 * (STEPS + 1));
-                auto addArc = [&](float centerX, float centerY, float startAngle, float endAngle) {
-                    for (int i = 0; i <= STEPS; ++i) {
-                        float const angle = startAngle + (endAngle - startAngle) * static_cast<float>(i) / static_cast<float>(STEPS);
-                        pts.emplace_back(centerX + std::cos(angle) * r, centerY + std::sin(angle) * r);
-                    }
-                };
-                addArc(right - r, bottom + r, -PI * 0.5f, 0.f);
-                addArc(right - r, top - r, 0.f, PI * 0.5f);
-                addArc(left + r, top - r, PI * 0.5f, PI);
-                addArc(left + r, bottom + r, PI, PI * 1.5f);
-                return pts;
-            };
-            constexpr float GLOW_OUTER = 20.f;
-            // sub-pixel bands: at ten bands the alpha steps showed as concentric lines,
-            // so the fade is sliced thin enough (48 bands over 20pt) that the steps
-            // fall below a pixel and read as one continuous gradient
-            constexpr int GLOW_BANDS = 48;
-            std::vector<std::vector<CCPoint>> levels;
-            for (int band = 0; band <= GLOW_BANDS; ++band) {
-                levels.push_back(perimeterPoints(GLOW_OUTER * (1.f - static_cast<float>(band) / static_cast<float>(GLOW_BANDS))));
-            }
-            if (!levels.empty() && levels.front().size() > 2) {
-                size_t const count = levels.front().size();
-                ccColor4F const glowNone = { 0.f, 0.f, 0.f, 0.f };
-                for (int band = 0; band < GLOW_BANDS; ++band) {
-                    float const t = static_cast<float>(band) / static_cast<float>(GLOW_BANDS - 1);
-                    int const alpha = static_cast<int>(6.f + 84.f * std::pow(t, 1.7f));
-                    auto const& outer = levels[static_cast<size_t>(band)];
-                    auto const& inner = levels[static_cast<size_t>(band) + 1];
-                    for (size_t i = 0; i < count; ++i) {
-                        size_t const next = (i + 1) % count;
-                        CCPoint quad[4] = { outer[i], outer[next], inner[next], inner[i] };
-                        float midX = (outer[i].x + outer[next].x + inner[i].x + inner[next].x) * 0.25f;
-                        float const gradT = std::clamp((midX + GLOW_OUTER) / (DECK_WIDTH + GLOW_OUTER * 2.f), 0.f, 1.f);
-                        m_shell->drawPolygon(quad, 4, color4(mixColor(accentColor(), secondaryColor(), gradT), alpha), 0.f, glowNone);
-                    }
-                }
-            }
-        }
         // the translucent glass alphas need a backdrop behind them, or the sharp scene shows
         // straight through the panel. so the shell is frosted as soon as the shaders exist and
         // the backdrop is there or on its way; it only stays with the solid alphas when the
         // backdrop really cannot be had (see glass::surfaceNeedsRebuild for the rebuild)
         bool const frostedShell = getUIGlass() && glass::programsReady();
         if (frostedShell) {
+            // the glass itself is bright, this keeps the text on it readable
+            drawCurvedRectFlat(m_shell, deckRect, DECK_RADIUS, color4(0, 0, 0, 72), none, 0.f);
             if (uiStyle() == UiStyle::Frosted) {
                 // frosted glass: a thicker milky shell over the blurred backdrop
                 drawCurvedRect(
@@ -7470,14 +7622,12 @@ finally {
                     24
                 );
             }
-            drawCurvedRect(
-                m_shell,
-                CCRect(1.5f, DECK_HEIGHT * 0.46f, DECK_WIDTH - 3.f, DECK_HEIGHT * 0.54f - 1.5f),
-                DECK_RADIUS - 1.5f,
-                color4(255, 255, 255, 8),
-                none,
-                0.f
-            );
+            // a sheen that fades down the panel
+            Mesh sheen;
+            addFill(sheen, CCRect(1.f, 1.f, DECK_WIDTH - 2.f, DECK_HEIGHT - 2.f), DECK_RADIUS - 1.f, [](CCPoint const& point) {
+                return ccColor4F{ 1.f, 1.f, 1.f, 0.045f * std::clamp(point.y / DECK_HEIGHT, 0.f, 1.f) };
+            });
+            addMesh(m_shell, sheen);
             drawCurvedRect(
                 m_shell,
                 CCRect(2.f, 2.f, DECK_WIDTH - 4.f, DECK_HEIGHT - 4.f),
@@ -7533,9 +7683,21 @@ finally {
             m_deck->addChild(mark, 3);
         }
 
-        if (auto* brandName = makeBrandWordmark("afterflow", 0.84f)) {
+        constexpr float BRAND_SCALE = 0.84f;
+        constexpr float VERSION_SCALE = 0.5f;
+        if (auto* brandName = makeBrandWordmark("Afterflow", BRAND_SCALE)) {
             brandName->setPosition(CCPoint(CONTENT_X, HEADER_Y));
             m_deck->addChild(brandName, 3);
+            auto const version = "V" + Mod::get()->getVersion().toNonVString();
+            if (auto* versionLabel = makeLabel(version, true, VERSION_SCALE, softTextColor())) {
+                // both are placed by the middle of their line: this drops the smaller one onto
+                // the same baseline, which sits a quarter of the line height below the middle
+                float const versionHeight = versionLabel->getContentSize().height * versionLabel->getScale();
+                float const drop = versionHeight * (BRAND_SCALE / VERSION_SCALE - 1.f) * 0.244f;
+                versionLabel->setAnchorPoint(CCPoint(0.f, 0.5f));
+                versionLabel->setPosition(CCPoint(CONTENT_X + brandName->getContentSize().width + 8.f, HEADER_Y - drop));
+                m_deck->addChild(versionLabel, 3);
+            }
         }
 
         m_statusBeacon = makeDrawNode();
@@ -7561,8 +7723,6 @@ finally {
             18.f
         );
 
-        m_logHighlight = makeDrawNode();
-        m_deck->addChild(m_logHighlight, 1);
         // console inset behind the log lines: flat fill, hairline border, accent edge bar
         m_logPane = makeDrawNode();
         m_deck->addChild(m_logPane, 1);
@@ -7576,12 +7736,15 @@ finally {
         );
         drawCurvedRect(
             static_cast<CCDrawNode*>(m_logPane),
-            CCRect(logPaneRect().getMinX(), logPaneRect().getMinY() + 10.f, 3.f, logPaneRect().size.height - 20.f),
+            CCRect(logPaneRect().getMinX(), logPaneRect().getMinY() + LOG_PANE_INSET, 3.f, logPaneRect().size.height - LOG_PANE_INSET * 2.f),
             1.5f,
-            color4(accentColor(), 200),
+            color4(accentColor(), 255),
             color4(0, 0, 0, 0),
             0.f
         );
+        // after the pane: added first, the pane covered the scroll bar and only its ends stuck out
+        m_logHighlight = makeDrawNode();
+        m_deck->addChild(m_logHighlight, 1);
 
         m_activityLabel = makeLabel(tr("log"), true, 0.68f, logTextColor());
         float activityWidth = 0.f;
@@ -7730,7 +7893,11 @@ finally {
                 m_deck->addChild(valueLabel, 3);
                 m_tickValueLabels[row] = valueLabel;
             }
-            if (auto* tickInput = TextInput::create(TICK_VALUE_W - 6.f, "ticks")) {
+            if (auto* tickInput = TextInput::create(CCSize(TICK_VALUE_W - 6.f, STAGE_INPUT_H), uiText(tr("ticks")), panelBodyFont())) {
+                tickInput->setFontScale(0.72f * getUIFontScale());
+                tickInput->setPlaceholderScale(0.62f * getUIFontScale());
+                // the panel draws the field itself, the box of the input sat on top of it
+                tickInput->hideBG();
                 tickInput->setFilter("0123456789");
                 tickInput->setMaxCharCount(9);
                 tickInput->setPosition(CCPoint(valueRect.getMidX(), valueRect.getMidY()));
@@ -7755,7 +7922,12 @@ finally {
                 }
             }
         }
-        if (auto* renameInput = TextInput::create(stageRenameRect().size.width, "rename")) {
+        // the panel font instead of the input's default one, which has no letters for the
+        // translated hint
+        if (auto* renameInput = TextInput::create(CCSize(stageRenameRect().size.width, STAGE_INPUT_H), uiText(tr("rename")), panelBodyFont())) {
+            renameInput->setFontScale(0.72f * getUIFontScale());
+            renameInput->setPlaceholderScale(0.62f * getUIFontScale());
+            renameInput->hideBG();
             renameInput->setFilter(STAGE_NAME_CHARS);
             renameInput->setMaxCharCount(STAGE_NAME_MAX);
             renameInput->setPosition(CCPoint(stageRenameRect().getMidX(), stageRenameRect().getMidY()));
@@ -7775,29 +7947,21 @@ finally {
             m_deck->addChild(renameInput, 4);
             m_renameInput = renameInput;
         }
-        if (auto* addLabel = makeLabel(tr("+ custom"), false, 0.62f, accentColor())) {
-            auto addRect = customAddRect();
-            fitLabelToWidth(addLabel, addRect.size.width - 36.f);
-            addLabel->setPosition(CCPoint(addRect.getMidX() + 14.f, addRect.getMidY()));
-            if (auto* icon = makePanelIcon("plus.png"_spr, 18.f, accentColor())) {
-                float const labelWidth = addLabel->getContentSize().width * addLabel->getScale();
-                icon->setPosition(CCPoint(addLabel->getPositionX() - labelWidth * 0.5f - 23.f, addRect.getMidY()));
+        if (auto* addLabel = makeLabel(tr("custom"), false, 0.62f, accentColor())) {
+            if (auto* icon = makePanelIcon("plus.png"_spr, BUTTON_ICON_SIZE, accentColor())) {
                 m_deck->addChild(icon, 3);
                 m_customAddIcon = icon;
             }
+            placeIconLabel(customAddRect(), m_customAddIcon, addLabel);
             m_deck->addChild(addLabel, 3);
             m_customAddLabel = addLabel;
         }
         if (auto* removeLabel = makeLabel(tr("remove"), false, 0.62f, warningColor())) {
-            auto removeRect = customRemoveRect();
-            fitLabelToWidth(removeLabel, removeRect.size.width - 36.f);
-            removeLabel->setPosition(CCPoint(removeRect.getMidX() + 14.f, removeRect.getMidY()));
-            if (auto* icon = makePanelIcon("trash-2.png"_spr, 18.f, warningColor())) {
-                float const labelWidth = removeLabel->getContentSize().width * removeLabel->getScale();
-                icon->setPosition(CCPoint(removeLabel->getPositionX() - labelWidth * 0.5f - 23.f, removeRect.getMidY()));
+            if (auto* icon = makePanelIcon("trash-2.png"_spr, BUTTON_ICON_SIZE, warningColor())) {
                 m_deck->addChild(icon, 3);
                 m_customRemoveIcon = icon;
             }
+            placeIconLabel(customRemoveRect(), m_customRemoveIcon, removeLabel);
             m_deck->addChild(removeLabel, 3);
             m_customRemoveLabel = removeLabel;
         }
@@ -7831,6 +7995,7 @@ finally {
                 drawCurvedRect(m_settingsBar, rect, 10.f, panelTint(11), panelTint(28), 1.f);
             }
         }
+        drawCurvedRect(m_settingsBar, modListRect(), 8.f, panelTint(10), panelTint(32), 1.f);
         if (isMobileHost()) {
             drawCurvedRect(m_settingsBar, shadowToggleRect(), 10.f, panelTint(10), panelTint(32), 1.f);
         }
@@ -7877,6 +8042,18 @@ finally {
             }
         }
 
+        if (auto* name = makeLabel(tr("appear in geode modlist"), false, 0.54f, softTextColor())) {
+            auto rect = modListRect();
+            fitLabelToWidth(name, modListSwitchRect().getMinX() - rect.getMinX() - 16.f);
+            name->setAnchorPoint(CCPoint(0.f, 0.5f));
+            name->setPosition(CCPoint(rect.getMinX() + 10.f, rect.getMidY()));
+            m_deck->addChild(name, 3);
+            m_modListLabel = name;
+        }
+        m_modListSwitch = makeDrawNode();
+        m_deck->addChild(m_modListSwitch, 3);
+        drawModListSwitch();
+
         m_themeSwatches = makeDrawNode();
         m_deck->addChild(m_themeSwatches, 1);
         for (int index = 0; index < THEME_COUNT; ++index) {
@@ -7886,34 +8063,24 @@ finally {
             if (theme.gradient) {
                 ccColor3B const from = hexColor(theme.primary);
                 ccColor3B const to = hexColor(theme.secondary);
-                // one soft outer glow instead of stacked halo rings: the rings banded into
-                // visible steps, which is the fringe the old swatches carried
-                m_themeSwatches->drawCircle(center, GRADIENT_SWATCH_RADIUS + 2.2f, color4(mixColor(from, to, 0.5f), 30), 0.f, none, 36);
-                m_themeSwatches->drawCircle(center, GRADIENT_SWATCH_RADIUS, color4(from, 255), 1.1f, panelTint(70), 32);
-                // fine diagonal ramp: many small shifted discs blend into a smooth sweep
-                // instead of the five hard-edged steps it used to show
-                for (int step = 1; step <= 12; ++step) {
-                    float const t = static_cast<float>(step) / 13.f;
-                    float const radius = GRADIENT_SWATCH_RADIUS * (1.f - 0.055f * static_cast<float>(step));
-                    CCPoint const shifted(center.x - 0.17f * static_cast<float>(step), center.y + 0.17f * static_cast<float>(step));
-                    m_themeSwatches->drawCircle(shifted, radius, color4(mixColor(from, to, t), 255), 0.f, none, 28);
-                }
+                Mesh swatch;
+                CCRect const disc(center.x - GRADIENT_SWATCH_RADIUS, center.y - GRADIENT_SWATCH_RADIUS, GRADIENT_SWATCH_RADIUS * 2.f, GRADIENT_SWATCH_RADIUS * 2.f);
+                addFill(swatch, disc, GRADIENT_SWATCH_RADIUS, [&](CCPoint const& point) {
+                    // runs from the lower right to the upper left
+                    float const t = 0.5f + ((point.y - center.y) - (point.x - center.x)) / (GRADIENT_SWATCH_RADIUS * 2.f * 1.41421356f);
+                    return color4(mixColor(from, to, std::clamp(t, 0.f, 1.f)), 255);
+                });
+                drawSoftGlow(m_themeSwatches, disc, GRADIENT_SWATCH_RADIUS, 5.f, mixColor(from, to, 0.5f), mixColor(from, to, 0.5f), 0.3f, 1.f);
+                addMesh(m_themeSwatches, swatch);
                 if (selected) {
-                    m_themeSwatches->drawCircle(
-                        center,
-                        GRADIENT_SWATCH_RADIUS + 3.8f,
-                        color4(0, 0, 0, 0),
-                        2.f,
-                        color4(mixColor(from, to, 0.5f), 250),
-                        36
-                    );
+                    drawDisc(m_themeSwatches, center, GRADIENT_SWATCH_RADIUS + 3.8f, none, 1.6f, color4(mixColor(from, to, 0.5f), 250));
                 }
             }
             else {
                 ccColor3B const swatch = theme.swatch ? hexColor(theme.swatch) : hexColor(theme.primary);
-                m_themeSwatches->drawCircle(center, SWATCH_RADIUS, color4(swatch, 255), 1.2f, panelTint(92), 28);
+                drawDisc(m_themeSwatches, center, SWATCH_RADIUS, color4(swatch, 255), 1.2f, panelTint(92));
                 if (selected) {
-                    m_themeSwatches->drawCircle(center, SWATCH_RADIUS + 4.f, color4(0, 0, 0, 0), 2.f, color4(accentColor(), 245), 32);
+                    drawDisc(m_themeSwatches, center, SWATCH_RADIUS + 4.f, none, 1.6f, color4(accentColor(), 245));
                 }
             }
         }
@@ -7989,10 +8156,9 @@ finally {
         }
         for (int cell = SETTINGS_STEP_CELL_COUNT; cell < SETTINGS_CELL_COUNT; ++cell) {
             auto rect = settingsCellRect(cell);
-            if (auto* icon = makePanelIcon("chevron-down.png"_spr, 20.f, faintTextColor())) {
+            if (auto* icon = makePanelIcon("chevron-down.png"_spr, 20.f, softTextColor())) {
                 icon->setPosition(CCPoint(rect.getMaxX() - 20.f, rect.getMidY()));
-                icon->setColor(faintTextColor());
-                icon->setOpacity(160);
+                icon->setOpacity(220);
                 m_deck->addChild(icon, 3);
                 m_settingsChevronIcons[cell - SETTINGS_STEP_CELL_COUNT] = icon;
             }
@@ -8000,8 +8166,8 @@ finally {
 
         m_importButton = makeDeckButton(m_deck, configButtonRect(0), tr("import"), false, false, SETTINGS_BUTTON_SCALE, false, "download.png"_spr, 14.f);
         m_exportButton = makeDeckButton(m_deck, configButtonRect(1), tr("export"), false, false, SETTINGS_BUTTON_SCALE, false, "upload.png"_spr, 14.f);
-        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, true, "graduation-cap.png"_spr, 14.f);
-        m_updateButton = makeDeckButton(m_deck, configButtonRect(3), tr("update"), false, false, SETTINGS_BUTTON_SCALE, true, "sparkles.png"_spr, 14.f);
+        m_tutorialButton = makeDeckButton(m_deck, configButtonRect(2), tr("tutorial"), false, false, SETTINGS_BUTTON_SCALE, false, "graduation-cap.png"_spr, 14.f);
+        m_updateButton = makeDeckButton(m_deck, configButtonRect(3), tr("update"), false, false, SETTINGS_BUTTON_SCALE, false, "sparkles.png"_spr, 14.f);
 
         m_configStatusLabel = makeLabel("", false, SETTINGS_NAME_SCALE, faintTextColor());
         if (m_configStatusLabel) {
@@ -8199,35 +8365,6 @@ finally {
             m_orbAutoLabel = autoLabel;
         }
 
-        {
-            auto rect = creditsRect();
-            auto* button = CCNode::create();
-            button->setContentSize(CCSize(rect.size.width, rect.size.height));
-            button->setAnchorPoint(CCPoint(0.5f, 0.5f));
-            button->setPosition(CCPoint(rect.getMidX(), rect.getMidY()));
-            auto* back = makeDrawNode();
-            drawCurvedRect(back, CCRect(0.f, 0.f, rect.size.width, rect.size.height), 6.f, panelTint(6), panelTint(18), 1.f);
-            button->addChild(back);
-            float labelWidth = 0.f;
-            CCLabelBMFont* creditsLabel = makeLabel(tr("credits"), false, SETTINGS_BUTTON_SCALE, softTextColor());
-            if (creditsLabel) {
-                fitLabelToWidth(creditsLabel, rect.size.width - 34.f);
-                labelWidth = creditsLabel->getContentSize().width * creditsLabel->getScale();
-            }
-            float const labelCenterX = rect.size.width * 0.5f + 10.f;
-            if (creditsLabel) {
-                creditsLabel->setPosition(CCPoint(labelCenterX, rect.size.height * 0.5f));
-                button->addChild(creditsLabel);
-            }
-            if (auto* icon = makePanelIcon("users.png"_spr, 14.f, softTextColor())) {
-                float const iconX = labelCenterX - labelWidth * 0.5f - 13.f;
-                icon->setPosition(CCPoint(std::max(iconX, 10.f), rect.size.height * 0.5f));
-                button->addChild(icon);
-            }
-            m_deck->addChild(button, 4);
-            m_creditsButton = button;
-        }
-
         applyTab();
         buildTutorialLayer();
         // recorded here, not by the caller: every surface above chose its alphas from this.
@@ -8278,19 +8415,14 @@ finally {
         m_logViewDragging = false;
         m_tabIndY = -1.f;
         // remember open modal sheets across the rebuild: removeAllChildren below
-        // would otherwise silently dump the user out of the expanded log/credits
-        bool const wasCreditsOpen = m_creditsLayer != nullptr;
+        // would otherwise silently dump the user out of the expanded log
         bool const wasLogOpen = m_logLayer != nullptr;
         float const savedLogViewScroll = m_logViewScroll;
-        m_creditsLayer = nullptr;
         m_logLayer = nullptr;
         m_deck->removeAllChildrenWithCleanup(true);
         buildDeck();
         layout();
         refresh();
-        if (wasCreditsOpen) {
-            buildCreditsLayer();
-        }
         if (wasLogOpen) {
             buildLogLayer();
             m_logViewScroll = savedLogViewScroll;
@@ -8298,12 +8430,6 @@ finally {
         }
         if (m_isOpen) {
             m_deck->setVisible(true);
-        }
-        // a credits sheet built flat is rebuilt frosted once its backdrop lands
-        if (glass::surfaceNeedsRebuild() && wasCreditsOpen) {
-            glass::notePainted(m_glassSurfacePainted, m_glassBackdropPainted);
-            closeCreditsLayer();
-            buildCreditsLayer();
         }
     }
 
@@ -8485,167 +8611,6 @@ finally {
         // no explicit rebuild: the four color listeners queue one coalesced rebuild
     }
 
-    void AfterflowOverlay::buildCreditsLayer() {
-        if (!m_deck || m_creditsLayer) {
-            return;
-        }
-        auto const card = creditsCardRect();
-        float const width = card.size.width;
-        float const height = card.size.height;
-
-        m_creditsLayer = CCNode::create();
-        m_creditsLayer->setContentSize(CCSize(DECK_WIDTH, DECK_HEIGHT));
-        m_deck->addChild(m_creditsLayer, 40);
-
-        bool const glassSheet = getUIGlass() && glass::programsReady();
-        if (auto* shade = makeDrawNode()) {
-            // in glass mode the sheet keeps some of the frosted backdrop, so the shade stays light
-            shade->drawRect(
-                CCRect(0.f, 0.f, DECK_WIDTH, DECK_HEIGHT),
-                color4(4, 5, 8, glassSheet ? 120 : 196),
-                0.f,
-                color4(0, 0, 0, 0)
-            );
-            m_creditsLayer->addChild(shade, 0);
-        }
-
-        auto* sheet = CCNode::create();
-        sheet->setPosition(card.origin);
-        // opening settle: sheets grow a hair into place instead of popping in
-        sheet->setScale(0.94f);
-        sheet->runAction(CCEaseBackOut::create(CCScaleTo::create(0.24f, 1.f)));
-        m_creditsLayer->addChild(sheet, 1);
-
-        if (auto* glow = makeDrawNode()) {
-            drawCurvedRect(
-                glow,
-                CCRect(-5.f, -5.f, width + 10.f, height + 10.f),
-                18.f,
-                color4(accentColor(), 18),
-                color4(0, 0, 0, 0),
-                0.f
-            );
-            sheet->addChild(glow, 0);
-        }
-
-        if (auto* back = makeDrawNode()) {
-            if (glassSheet) {
-                // the credits sheet is glass as well, so the deck stays visible through it
-                drawCurvedRect(
-                    back,
-                    CCRect(0.f, 0.f, width, height),
-                    14.f,
-                    color4(getUISurfaceColor(), lightSurface() ? 228 : 210),
-                    color4(accentColor(), 96),
-                    1.f
-                );
-            }
-            else {
-                drawCurvedRect(
-                    back,
-                    CCRect(0.f, 0.f, width, height),
-                    14.f,
-                    color4(getUISurfaceColor(), 252),
-                    color4(accentColor(), 96),
-                    1.f
-                );
-            }
-            back->drawSegment(
-                CCPoint(20.f, height - 92.f),
-                CCPoint(width - 20.f, height - 92.f),
-                1.f,
-                panelTint(24)
-            );
-            sheet->addChild(back, 1);
-        }
-
-        if (auto* title = makeLabel(tr("credits"), true, 0.88f, accentColor())) {
-            title->setAnchorPoint(CCPoint(0.f, 0.5f));
-            title->setPosition(CCPoint(22.f, height - 38.f));
-            sheet->addChild(title, 2);
-        }
-        if (auto* subtitle = makeLabel(tr("afterflow - who put it together"), false, 0.44f, faintTextColor())) {
-            subtitle->setAnchorPoint(CCPoint(0.f, 0.5f));
-            subtitle->setPosition(CCPoint(22.f, height - 64.f));
-            sheet->addChild(subtitle, 2);
-        }
-
-        {
-            auto close = creditsCloseRect();
-            CCPoint local(close.getMinX() - card.getMinX(), close.getMinY() - card.getMinY());
-            auto* closeBack = makeDrawNode();
-            drawCurvedRect(closeBack, CCRect(0.f, 0.f, close.size.width, close.size.height), 6.f,
-                panelTint(10), panelTint(34), 1.f);
-            closeBack->setPosition(local);
-            sheet->addChild(closeBack, 2);
-            if (auto* x = makeLabel("x", false, 0.58f, softTextColor())) {
-                x->setPosition(CCPoint(close.size.width * 0.5f, close.size.height * 0.5f));
-                closeBack->addChild(x);
-            }
-        }
-
-        struct CreditRow {
-            char const* badge;
-            char const* name;
-            // std::string, not char const*: the roles are translated at build time, and a
-            // pointer into tr()'s temporary dangles the moment the row initializer ends
-            std::string role;
-        };
-        CreditRow const rows[4] = {
-            { "fl", "flsyze", tr("creator of afterflow + original ui") },
-            { "br", "bare", tr("the liquid glass style - port of the community fork") },
-            { "sa", "Sir Abraham Creakstopher the second", tr("baller.w21 - mobile support and a ton of stuff") },
-            { "lg", "Legion", tr("nyxx6_1 - a ton of ideas") },
-        };
-        float const rowX = 20.f;
-        float const rowW = width - 40.f;
-        float const rowH = 54.f;
-        float const rowGap = 8.f;
-        float const rowBottom = 24.f;
-        for (int index = 0; index < 4; ++index) {
-            float const y = rowBottom + static_cast<float>(3 - index) * (rowH + rowGap);
-            CCRect const rect(rowX, y, rowW, rowH);
-            auto* rowBack = makeDrawNode();
-            if (!rowBack) {
-                continue;
-            }
-            drawCurvedRect(rowBack, rect, 9.f, panelTint(8), panelTint(22), 1.f);
-            CCPoint const badge(rect.getMinX() + 30.f, rect.getMidY());
-            rowBack->drawCircle(badge, 13.f, color4(accentColor(), 46), 1.f, color4(accentColor(), 190), 26);
-            rowBack->drawSegment(
-                CCPoint(rect.getMinX() + 0.5f, rect.getMinY() + 12.f),
-                CCPoint(rect.getMinX() + 0.5f, rect.getMaxY() - 12.f),
-                2.f,
-                color4(accentColor(), 170)
-            );
-            sheet->addChild(rowBack, 2);
-
-            if (auto* badgeLabel = makeLabel(rows[index].badge, false, 0.42f, accentColor())) {
-                badgeLabel->setPosition(badge);
-                sheet->addChild(badgeLabel, 3);
-            }
-            if (auto* name = makeLabel(rows[index].name, false, 0.6f, logTextColor())) {
-                name->setAnchorPoint(CCPoint(0.f, 0.5f));
-                name->setPosition(CCPoint(rect.getMinX() + 56.f, rect.getMidY() + 9.f));
-                fitLabelToWidth(name, rect.size.width - 76.f);
-                sheet->addChild(name, 3);
-            }
-            if (auto* role = makeLabel(rows[index].role, false, 0.4f, softTextColor())) {
-                role->setAnchorPoint(CCPoint(0.f, 0.5f));
-                role->setPosition(CCPoint(rect.getMinX() + 56.f, rect.getMidY() - 10.f));
-                fitLabelToWidth(role, rect.size.width - 76.f);
-                sheet->addChild(role, 3);
-            }
-        }
-    }
-
-    void AfterflowOverlay::closeCreditsLayer() {
-        if (m_creditsLayer) {
-            m_creditsLayer->removeFromParentAndCleanup(true);
-            m_creditsLayer = nullptr;
-        }
-    }
-
     void AfterflowOverlay::buildLogLayer() {
         if (!m_deck || m_logLayer) {
             return;
@@ -8677,14 +8642,7 @@ finally {
         m_logLayer->addChild(sheet, 1);
 
         if (auto* glow = makeDrawNode()) {
-            drawCurvedRect(
-                glow,
-                CCRect(-5.f, -5.f, width + 10.f, height + 10.f),
-                18.f,
-                color4(accentColor(), 18),
-                color4(0, 0, 0, 0),
-                0.f
-            );
+            drawSheetGlow(glow, width, height);
             sheet->addChild(glow, 0);
         }
 
@@ -8789,18 +8747,18 @@ finally {
             );
             float const flash = std::clamp(m_logFlashT / 0.45f, 0.f, 1.f);
             int const alpha = static_cast<int>(std::lround(26.f + 40.f * flash * flash));
-            drawCurvedRect(
+            drawGradientRoundedFill(
                 m_logHighlight,
-                CCRect(LOG_X + 8.f, lowY, LOG_WIDTH - 16.f, std::max(20.f, highY - lowY)),
-                5.f,
-                color4(accentColor(), alpha),
-                color4(0, 0, 0, 0),
-                0.f
+                CCRect(LOG_X + 10.f, lowY, LOG_WIDTH - 28.f, std::max(20.f, highY - lowY)),
+                6.f,
+                accentColor(),
+                gradientThemeActive() ? secondaryColor() : accentColor(),
+                alpha
             );
         }
         drawLogScrollbar(
             m_logHighlight,
-            CCRect(CONTENT_RIGHT - 8.f, LOG_PANE_BOTTOM + 2.f, 3.f, LOG_PANE_TOP - LOG_PANE_BOTTOM - 4.f),
+            CCRect(CONTENT_RIGHT - 11.f, LOG_PANE_BOTTOM + LOG_PANE_INSET, 4.f, LOG_PANE_TOP - LOG_PANE_BOTTOM - LOG_PANE_INSET * 2.f),
             m_logTotalCached,
             m_logPaneRowsCached,
             m_logScroll
@@ -8827,6 +8785,9 @@ finally {
 
         layoutTabLabels();
         bool const switchedPage = m_isOpen && previousTab >= 0 && previousTab != m_activeTab && !m_tabDragActive;
+        if (switchedPage && targetSlot >= 0 && targetSlot < TAB_COUNT) {
+            jiggleNode(m_tabSlots[targetSlot]);
+        }
         m_lastAppliedTab = m_activeTab;
         if (m_pageTitleLabel) {
             // the title of the card always reads the page that is open, and it stays inside
@@ -8933,7 +8894,6 @@ finally {
         if (m_exportButton) { m_exportButton->setVisible(showSettings); }
         if (m_tutorialButton) { m_tutorialButton->setVisible(showSettings); }
         if (m_updateButton) { m_updateButton->setVisible(showSettings); }
-        if (m_creditsButton) { m_creditsButton->setVisible(showSettings); }
         if (m_configStatusLabel) { m_configStatusLabel->setVisible(showSettings); }
         for (int i = 0; i < SETTINGS_CELL_COUNT; ++i) {
             if (m_settingsNameLabels[i]) { m_settingsNameLabels[i]->setVisible(showSettings); }
@@ -8950,11 +8910,13 @@ finally {
         for (int i = 0; i < THEME_COUNT; ++i) {
             if (m_settingsThemeLabels[i]) { m_settingsThemeLabels[i]->setVisible(showSettings); }
         }
+        if (m_modListLabel) { m_modListLabel->setVisible(showSettings); }
+        if (m_modListSwitch) { m_modListSwitch->setVisible(showSettings); }
         if (m_shadowToggleLabel) { m_shadowToggleLabel->setVisible(showSettings && isMobileHost()); }
         if (m_shadowToggleValueLabel) { m_shadowToggleValueLabel->setVisible(showSettings && isMobileHost()); }
         if (m_shadowToggleIcon) { m_shadowToggleIcon->setVisible(showSettings && isMobileHost()); }
 
-        if (m_terminalButton) { m_terminalButton->setVisible(isMobileHost() ? (desktopControlsActive() && isTerminalEnabled()) : isTerminalEnabled()); }
+        if (m_terminalButton) { m_terminalButton->setVisible(isTerminalButtonShown()); }
     }
 
     void AfterflowOverlay::refresh() {
@@ -9021,8 +8983,10 @@ finally {
                     1.f
                 );
                 float const dotX = pillX + 13.f;
-                m_statusBeacon->drawCircle(CCPoint(dotX, centerY), 6.f, color4(live, 34), 0.f, color4(0, 0, 0, 0), 18);
-                m_statusBeacon->drawCircle(CCPoint(dotX, centerY), 3.4f, color4(live, 255), 0.f, color4(0, 0, 0, 0), 16);
+                // the colour of the text next to it: a red accent made a running buffer look off
+                ccColor3B const dotColor = state.isEnabled ? secondaryColor() : warningColor();
+                drawSoftGlow(m_statusBeacon, CCRect(dotX - 3.f, centerY - 3.f, 6.f, 6.f), 3.f, 5.f, dotColor, dotColor, 0.5f, 1.f);
+                drawDisc(m_statusBeacon, CCPoint(dotX, centerY), 3.4f, color4(dotColor, 255));
             }
         }
 
@@ -9046,6 +9010,8 @@ finally {
             if (!m_isOpen || m_activeTab != 1) {
                 m_stageSelX = m_stageSelTargetX;
                 m_stageSelW = m_stageSelTargetW;
+                m_stageSelVelX = 0.f;
+                m_stageSelVelW = 0.f;
             }
             for (int index = 0; index < stageCount; ++index) {
                 auto slot = stageSlotRect(index);
@@ -9174,27 +9140,27 @@ finally {
                     else {
                         // end-cap knob so a short fill reads as a value, not a floating pill
                         float const knobX = STAGE_BAR_X + fillWidth;
-                        m_stageTrack->drawCircle(CCPoint(knobX, y), 7.f, color4(tint, 36), 0.f, color4(0, 0, 0, 0), 18);
-                        m_stageTrack->drawCircle(CCPoint(knobX, y), 4.f, color4(tint, 255), 1.f, color4(235, 255, 250, 255), 16);
+                        drawSoftGlow(m_stageTrack, CCRect(knobX - 4.f, y - 4.f, 8.f, 8.f), 4.f, 5.f, tint, tint, 0.45f, 1.f);
+                        drawDisc(m_stageTrack, CCPoint(knobX, y), 4.5f, color4(tint, 255), 1.f, color4(235, 255, 250, 255));
                     }
                 }
             };
             drawBar(0, STAGE_BAR_ALL_Y, live);
             drawBar(1, STAGE_BAR_WAVE_Y, live);
 
+            // a field lights up its edge while it is being typed in
+            auto drawField = [&](CCRect const& rect, bool isEditing) {
+                drawCurvedRect(m_stageTrack, rect, 10.f, panelTint(10), isEditing ? color4(accentColor(), 220) : panelTint(28), isEditing ? 1.4f : 1.f);
+            };
+            if (isCustomSelected) {
+                drawField(stageRenameRect(), m_editingRow == RENAME_ROW);
+            }
             for (int row = 0; row < 2; ++row) {
-                drawCurvedRect(
-                    m_stageTrack,
-                    tickValueRect(row),
-                    10.f,
-                    panelTint(10),
-                    panelTint(28),
-                    1.f
-                );
+                drawField(tickValueRect(row), m_editingRow == row);
                 if (m_tickValueLabels[row]) {
                     int ticks = row == 0 ? shownAll : shownWave;
                     m_tickValueLabels[row]->setScale(0.62f * getUIFontScale());
-                    m_tickValueLabels[row]->setString(uiText(state.isEnabled ? fmt::format("{}t", ticks).c_str() : "off").c_str());
+                    m_tickValueLabels[row]->setString(uiText(state.isEnabled ? fmt::format("{}t", ticks) : tr("off")).c_str());
                     m_tickValueLabels[row]->setColor(state.isEnabled ? onSurfaceStrong() : warningColor());
                     fitLabelToWidth(m_tickValueLabels[row], TICK_VALUE_W - 10.f);
                     m_tickValueLabels[row]->setVisible(showStageTab && !isCustomSelected);
@@ -9270,8 +9236,6 @@ finally {
                 m_customAddLabel->setVisible(showStageTab);
                 if (m_customAddIcon) {
                     m_customAddIcon->setOpacity(canAddCustom ? 255 : 90);
-                    float const labelWidth = m_customAddLabel->getContentSize().width * m_customAddLabel->getScale();
-                    m_customAddIcon->setPosition(CCPoint(m_customAddLabel->getPositionX() - labelWidth * 0.5f - 23.f, customAddRect().getMidY()));
                     m_customAddIcon->setVisible(showStageTab);
                 }
             }
@@ -9288,8 +9252,6 @@ finally {
             if (m_customRemoveLabel) {
                 m_customRemoveLabel->setVisible(showStageTab && isCustomSelected);
                 if (m_customRemoveIcon) {
-                    float const labelWidth = m_customRemoveLabel->getContentSize().width * m_customRemoveLabel->getScale();
-                    m_customRemoveIcon->setPosition(CCPoint(m_customRemoveLabel->getPositionX() - labelWidth * 0.5f - 23.f, customRemoveRect().getMidY()));
                     m_customRemoveIcon->setVisible(showStageTab && isCustomSelected);
                 }
             }
@@ -9609,7 +9571,7 @@ finally {
             if (m_shadowToggleValueLabel) {
                 m_shadowToggleValueLabel->setVisible(isMobileHost() && m_activeTab == 2);
                 m_shadowToggleValueLabel->setString(uiText(tr(shadowOn ? "on" : "off")).c_str());
-                m_shadowToggleValueLabel->setColor(shadowOn ? accentColor() : faintTextColor());
+                m_shadowToggleValueLabel->setColor(shadowOn ? accentColor() : onSurfaceStrong());
             }
         }
         for (int cell = 0; cell < SETTINGS_CELL_COUNT; ++cell) {
@@ -9824,14 +9786,12 @@ finally {
 
         m_deck->stopAllActions();
         m_deck->setVisible(true);
-        m_deck->setScale(m_deckScale * 0.85f);
+        // animTick lets it spring open from here
+        m_deckPop = { 0.88f, 0.f };
+        m_deck->setScale(m_deckScale * m_deckPop.value);
         CCPoint const deckHome = m_deck->getPosition();
         m_deck->setPosition(CCPoint(deckHome.x, deckHome.y - 8.f));
-        m_deck->runAction(CCSpawn::create(
-            CCEaseBackOut::create(CCScaleTo::create(0.34f, m_deckScale)),
-            CCEaseBackOut::create(CCMoveTo::create(0.34f, deckHome)),
-            nullptr
-        ));
+        m_deck->runAction(CCEaseBackOut::create(CCMoveTo::create(0.34f, deckHome)));
 
         if (m_tutorialStep < 0 && !Mod::get()->getSavedValue<bool>(TUTORIAL_DONE_KEY, false)) {
             startTutorial();
@@ -9867,7 +9827,6 @@ finally {
         m_tabDragSlot = -1;
         m_tabDragActive = false;
         m_tabIndVel = 0.f;
-        closeCreditsLayer();
         closeLogLayer();
         endTickEdit();
         g_stageKeyCapture = false;
@@ -10083,7 +10042,7 @@ finally {
     }
 
     bool AfterflowOverlay::handleScrollWheel(float y) {
-        if (!m_isOpen || !m_deck || m_tutorialStep >= 0 || m_creditsLayer) {
+        if (!m_isOpen || !m_deck || m_tutorialStep >= 0) {
             return false;
         }
         float const steps = std::clamp(y, -3.f, 3.f);
@@ -10129,11 +10088,6 @@ finally {
             CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
             if (m_tutorialStep >= 0) {
                 m_pressedTarget = tutorialHit(deckPoint);
-                m_pressedStageSlot = -1;
-                return true;
-            }
-            if (m_creditsLayer) {
-                m_pressedTarget = HitTarget::None;
                 m_pressedStageSlot = -1;
                 return true;
             }
@@ -10298,7 +10252,7 @@ finally {
             return;
         }
 
-        if (m_tutorialStep >= 0 || m_creditsLayer || m_logLayer) {
+        if (m_tutorialStep >= 0 || m_logLayer) {
             return;
         }
 
@@ -10501,14 +10455,6 @@ finally {
         if (!m_isOpen) {
             restorePressed();
             m_pressedTarget = HitTarget::None;
-            return;
-        }
-
-        if (m_creditsLayer) {
-            CCPoint deckPoint = m_deck->convertToNodeSpace(touch->getLocation());
-            if (creditsCloseRect().containsPoint(deckPoint) || !creditsCardRect().containsPoint(deckPoint)) {
-                closeCreditsLayer();
-            }
             return;
         }
 
@@ -10811,7 +10757,7 @@ finally {
         m_tutCard->setContentSize(CCSize(TUTORIAL_CARD_W, cardHeight));
 
         auto* glow = makeDrawNode();
-        drawCurvedRect(glow, CCRect(-4.f, -4.f, TUTORIAL_CARD_W + 8.f, cardHeight + 8.f), 15.f, clear, color4(accentColor(), 34), 2.f);
+        drawSheetGlow(glow, TUTORIAL_CARD_W, cardHeight);
         m_tutCard->addChild(glow, 0);
         auto* bg = makeDrawNode();
         drawCurvedRect(bg, CCRect(0.f, 0.f, TUTORIAL_CARD_W, cardHeight), 12.f, color4(getUISurfaceColor(), 250), color4(accentColor(), 150), 1.5f);
@@ -11007,9 +10953,9 @@ finally {
                         continue;
                     }
                     float radius = 5.f + 30.f * (1.f - (1.f - ringT) * (1.f - ringT));
-                    m_tutFx->drawCircle(
-                        m_tutCursorPos, radius, color4(0, 0, 0, 0), 2.f,
-                        color4(accentColor(), static_cast<int>(200.f * fade * (ring == 0 ? 1.f : 0.6f))), 32
+                    drawDisc(
+                        m_tutFx, m_tutCursorPos, radius, color4(0, 0, 0, 0), 1.6f,
+                        color4(accentColor(), static_cast<int>(200.f * fade * (ring == 0 ? 1.f : 0.6f)))
                     );
                 }
             }
@@ -11042,13 +10988,9 @@ finally {
 
         float pulse = 0.5f + 0.5f * std::sin(m_tutTime * 3.4f);
         float alpha = std::clamp(m_tutAlpha, 0.f, 1.f);
-        for (int ring = 3; ring >= 1; --ring) {
-            float spread = 2.5f * static_cast<float>(ring) + 1.5f * pulse;
-            drawCurvedRect(
-                m_tutShade, padRect(lit, spread), 9.f + spread, clearColor,
-                color4(accentColor(), static_cast<int>(48.f / static_cast<float>(ring) * alpha)), 1.5f
-            );
-        }
+        drawSoftGlow(
+            m_tutShade, lit, 9.f, 9.f + 3.f * pulse, accentColor(), gradientThemeActive() ? secondaryColor() : accentColor(), 0.4f * alpha, 0.f
+        );
         drawCurvedRect(m_tutShade, lit, 9.f, clearColor, color4(accentColor(), static_cast<int>((150.f + 90.f * pulse) * alpha)), 2.f);
 
         CCPoint cardPos = m_tutCard->getPosition();
@@ -11154,11 +11096,13 @@ finally {
         float const center = m_tabIndY >= 0.f ? m_tabIndY : m_tabIndCenterTarget;
         float const grab = std::clamp(m_tabGrab, 0.f, 1.f);
         float const grow = 2.2f * grab;
+        // it stretches along the way while it moves fast, like a drop
+        float const stretch = std::min(std::abs(m_tabIndVel) * 0.006f, 4.f);
         CCRect const wash(
-            8.f - grow,
-            center - TAB_HIT_HEIGHT * 0.5f - grow,
-            TAB_SLOT_WIDTH + grow * 2.f,
-            TAB_HIT_HEIGHT + grow * 2.f
+            8.f - grow + stretch * 0.35f,
+            center - TAB_HIT_HEIGHT * 0.5f - grow - stretch * 0.5f,
+            TAB_SLOT_WIDTH + grow * 2.f - stretch * 0.7f,
+            TAB_HIT_HEIGHT + grow * 2.f + stretch
         );
         if (getUIGlass()) {
             bool const frosted = uiStyle() == UiStyle::Frosted;
@@ -11208,8 +11152,10 @@ finally {
                 });
             }
         }
-        m_snowTime = std::fmod(m_snowTime + dt, TURN * 100.f);
+        // both the sway and the spin repeat after this long, so nothing jumps
+        m_snowTime = std::fmod(m_snowTime + dt, TURN * 20.f);
         m_snow->clear();
+        Mesh mesh;
         for (auto& flake : m_snowflakes) {
             flake.y -= flake.speed * dt;
             if (flake.y < 0.f) {
@@ -11218,28 +11164,23 @@ finally {
             }
             CCPoint const center(flake.x + std::sin(m_snowTime * 0.8f + flake.phase) * 10.f, flake.y);
             float const edge = std::min({ center.x, DECK_WIDTH - center.x, center.y, DECK_HEIGHT - center.y });
-            float const visible = std::clamp((edge - 4.f) / EDGE, 0.f, 1.f);
-            int const alpha = static_cast<int>((70.f + flake.size * 26.f) * visible);
+            float const visible = std::clamp((edge - 9.f) / EDGE, 0.f, 1.f);
+            int const alpha = static_cast<int>((40.f + flake.size * 32.f) * visible);
             if (alpha <= 2) {
                 continue;
             }
-            if (flake.size < 2.8f) {
-                m_snow->drawCircle(center, flake.size, color4(255, 255, 255, alpha), 0.f, color4(0, 0, 0, 0), 12);
+            if (flake.size < 2.5f) {
+                // too far away to show a shape: a soft speck
+                float const radius = flake.size * 1.15f;
+                CCRect const spot(center.x - radius, center.y - radius, radius * 2.f, radius * 2.f);
+                addFill(mesh, spot, radius, [&](CCPoint const&) { return color4(255, 255, 255, alpha); }, radius * 1.4f);
                 continue;
             }
-            // the nearest flakes are close enough to show their six arms, slowly turning
-            float const reach = flake.size * 1.9f;
-            for (int arm = 0; arm < 3; ++arm) {
-                float const angle = flake.phase + m_snowTime * 0.5f + static_cast<float>(arm) * TURN / 6.f;
-                CCPoint const tip(std::cos(angle) * reach, std::sin(angle) * reach);
-                m_snow->drawSegment(
-                    CCPoint(center.x - tip.x, center.y - tip.y),
-                    CCPoint(center.x + tip.x, center.y + tip.y),
-                    0.6f,
-                    color4(255, 255, 255, alpha)
-                );
-            }
+            // near ones turn slowly, half of them the other way round
+            float const spin = flake.phase < TURN * 0.5f ? 0.35f : -0.35f;
+            addSnowflake(mesh, center, flake.size * 2.3f, flake.phase + m_snowTime * spin, color4(255, 255, 255, alpha));
         }
+        addMesh(m_snow, mesh);
     }
 
     void AfterflowOverlay::animTick(float dt) {
@@ -11248,6 +11189,16 @@ finally {
         }
         dt = std::min(dt, 0.05f);
         stepSnow(dt);
+
+        if (m_modListSwitch && m_activeTab == 2) {
+            float const target = isHiddenFromModList() ? 0.f : 1.f;
+            Spring knob{ m_modListSwitchMix, m_modListSwitchVel };
+            if (knob.step(target, 380.f, 28.f, dt, 0.06f, 0.004f)) {
+                m_modListSwitchMix = knob.value;
+                m_modListSwitchVel = knob.velocity;
+                drawModListSwitch();
+            }
+        }
 
         if (getUIGlass()) {
             // the panel is open all the time in this tick, so a build that failed once (the
@@ -11338,26 +11289,11 @@ finally {
         bool indicatorDirty = false;
         if (!m_tabDragActive && m_tabIndY >= 0.f) {
             float const target = m_tabIndCenterTarget;
-            if (std::abs(target - m_tabIndY) > 0.02f || std::abs(m_tabIndVel) > 0.4f) {
-                // slightly underdamped spring: a quick glide with a tiny settle, never a wedge
-                constexpr float stiffness = 260.f;
-                constexpr float damping = 26.f;
-                int const steps = std::max(1, static_cast<int>(std::ceil(dt / (1.f / 120.f))));
-                float const h = dt / static_cast<float>(steps);
-                for (int step = 0; step < steps; ++step) {
-                    float const accel = (target - m_tabIndY) * stiffness - m_tabIndVel * damping;
-                    m_tabIndVel += accel * h;
-                    m_tabIndY += m_tabIndVel * h;
-                }
-                if (std::abs(target - m_tabIndY) < 0.05f && std::abs(m_tabIndVel) < 0.8f) {
-                    m_tabIndY = target;
-                    m_tabIndVel = 0.f;
-                }
-                indicatorDirty = true;
-            }
-            else if (m_tabIndY != target) {
-                m_tabIndY = target;
-                m_tabIndVel = 0.f;
+            Spring indicator{ m_tabIndY, m_tabIndVel };
+            // however long the way was, it only swings a little past the tab it lands on
+            if (indicator.step(target, 280.f, 24.f, dt, 3.f, 0.06f)) {
+                m_tabIndY = indicator.value;
+                m_tabIndVel = indicator.velocity;
                 indicatorDirty = true;
             }
         }
@@ -11383,26 +11319,25 @@ finally {
         bool barsMoving = false;
         bool stageSelMoving = false;
         if (m_activeTab == 1 && m_stageSelW > 0.f && m_stageSelSlot >= 0) {
-            float const dx = m_stageSelTargetX - m_stageSelX;
-            float const dw = m_stageSelTargetW - m_stageSelW;
-            if (std::abs(dx) > 0.05f || std::abs(dw) > 0.05f) {
-                // critically damped glide, no overshoot or pop
-                float const k = 1.f - std::exp(-18.f * dt);
-                m_stageSelX += dx * k;
-                m_stageSelW += dw * k;
-                if (std::abs(m_stageSelTargetX - m_stageSelX) < 0.08f
-                    && std::abs(m_stageSelTargetW - m_stageSelW) < 0.08f) {
-                    m_stageSelX = m_stageSelTargetX;
-                    m_stageSelW = m_stageSelTargetW;
-                }
-                stageSelMoving = true;
-            }
+            Spring slide{ m_stageSelX, m_stageSelVelX };
+            Spring width{ m_stageSelW, m_stageSelVelW };
+            bool const isSliding = slide.step(m_stageSelTargetX, 320.f, 27.f, dt, 2.5f, 0.08f);
+            bool const isResizing = width.step(m_stageSelTargetW, 320.f, 27.f, dt, 2.f, 0.08f);
+            stageSelMoving = isSliding || isResizing;
+            m_stageSelX = slide.value;
+            m_stageSelVelX = slide.velocity;
+            m_stageSelW = width.value;
+            m_stageSelVelW = width.velocity;
         }
         if (m_activeTab == 1 && (stageSelMoving || (barsMoving && !m_draggingSlider))) {
             refresh();
         }
 
         tutorialFrame(dt);
+
+        if (m_deckPop.step(1.f, 300.f, 23.f, dt, 0.015f, 0.0004f) && m_deck) {
+            m_deck->setScale(m_deckScale * m_deckPop.value);
+        }
     }
 
     void AfterflowOverlay::beginTickEdit(int row) {
@@ -11533,9 +11468,6 @@ finally {
                 return HitTarget::ModeTicksAuto;
             }
         }
-        if (m_activeTab == 2 && creditsRect().containsPoint(point)) {
-            return HitTarget::Credits;
-        }
         if (m_activeTab == 2) {
             if (m_terminalButton && isMobileHost() && terminalRect().containsPoint(point) && m_terminalButton->isVisible()) {
                 return HitTarget::Terminal;
@@ -11566,6 +11498,10 @@ finally {
             }
         }
         if (m_activeTab == 2) {
+            if (modListRect().containsPoint(point)) {
+                if (stageSlot) { *stageSlot = 5; }
+                return HitTarget::SettingsRow;
+            }
             if (configButtonRect(0).containsPoint(point)) {
                 if (stageSlot) { *stageSlot = 0; }
                 return HitTarget::ImportConfig;
@@ -11604,9 +11540,6 @@ finally {
                     return HitTarget::StageSlot;
                 }
             }
-        }
-        if (m_activeTab == 2 && creditsRect().containsPoint(point)) {
-            return HitTarget::Credits;
         }
         if (m_activeTab == 1) {
             if (desktopControlsActive() && stageKeyRect().containsPoint(point)) {
@@ -11665,7 +11598,6 @@ finally {
             case HitTarget::ExportConfig: return m_exportButton;
             case HitTarget::ReplayTutorial: return m_tutorialButton;
             case HitTarget::CheckUpdates: return m_updateButton;
-            case HitTarget::Credits: return m_creditsButton;
             case HitTarget::Tab:
                 // the pill/grab highlight is the tab press feedback; scaling the whole
                 // slot node read as a scale pop, so the rail no longer squashes
@@ -11685,8 +11617,7 @@ finally {
     void AfterflowOverlay::restorePressed() {
         glass::release();
         if (m_pressedNode) {
-            m_pressedNode->stopAllActions();
-            m_pressedNode->runAction(CCEaseOut::create(CCScaleTo::create(0.09f, 1.f), 2.f));
+            jiggleNode(m_pressedNode);
             m_pressedNode = nullptr;
         }
     }
@@ -11786,11 +11717,6 @@ finally {
             return;
         }
 
-        if (target == HitTarget::Credits) {
-            buildCreditsLayer();
-            return;
-        }
-
         if (target == HitTarget::LogExpand) {
             buildLogLayer();
             return;
@@ -11832,6 +11758,9 @@ finally {
             else if (cell == 4) {
                 bool const next = !Mod::get()->getSettingValue<bool>("mobile-shadow-toggle");
                 Mod::get()->setSettingValue<bool>("mobile-shadow-toggle", next);
+            }
+            else if (cell == 5) {
+                toggleModListEntry();
             }
             return;
         }
@@ -11919,6 +11848,52 @@ finally {
         }
     }
 
+    // on while afterflow is in geode's mod list
+    void AfterflowOverlay::drawModListSwitch() {
+        if (!m_modListSwitch) {
+            return;
+        }
+        if (m_modListSwitchMix < 0.f) {
+            m_modListSwitchMix = isHiddenFromModList() ? 0.f : 1.f;
+        }
+        m_modListSwitch->clear();
+        float const mix = m_modListSwitchMix;
+        auto const track = modListSwitchRect();
+        float const radius = track.size.height * 0.5f;
+        ccColor4F const none = { 0.f, 0.f, 0.f, 0.f };
+        drawCurvedRectFlat(m_modListSwitch, track, radius, panelTint(26), panelTint(90), 1.f);
+        drawGradientRoundedFill(
+            m_modListSwitch,
+            track,
+            radius,
+            accentColor(),
+            gradientThemeActive() ? secondaryColor() : accentColor(),
+            static_cast<int>(std::lround(255.f * std::clamp(mix, 0.f, 1.f)))
+        );
+        float const travel = track.size.width - track.size.height;
+        CCPoint const knob(track.getMinX() + radius + travel * mix, track.getMidY());
+        float const stretch = 1.f + std::min(std::abs(m_modListSwitchVel) * 0.015f, 0.15f);
+        drawCurvedRectFlat(
+            m_modListSwitch,
+            CCRect(knob.x - 5.f * stretch, knob.y - 5.f / stretch, 10.f * stretch, 10.f / stretch),
+            5.f,
+            color4(mixColor(softTextColor(), onAccentColor(), mix), 255),
+            none,
+            0.f
+        );
+    }
+
+    void AfterflowOverlay::toggleModListEntry() {
+        bool const hide = !isHiddenFromModList();
+        if (hide && !canOpenPanel()) {
+            setConfigStatus(tr(isMobileHost() ? "turn on a panel button first" : "set a panel key first"), false);
+            return;
+        }
+        Mod::get()->setSavedValue(HIDE_FROM_MOD_LIST, hide);
+        (void)Mod::get()->saveData();
+        refresh();
+    }
+
     void AfterflowOverlay::setConfigStatus(std::string const& text, bool ok, float seconds) {
         if (!m_configStatusLabel) {
             return;
@@ -11926,7 +11901,7 @@ finally {
         m_configStatusLabel->stopAllActions();
         m_configStatusLabel->setString(uiText(text).c_str());
         m_configStatusLabel->setScale(SETTINGS_NAME_SCALE * getUIFontScale());
-        fitLabelToWidth(m_configStatusLabel, 300.f);
+        fitLabelToWidth(m_configStatusLabel, 250.f);
         m_configStatusLabel->setColor(ok ? accentColor() : warningColor());
         m_configStatusLabel->setOpacity(255);
         m_configStatusLabel->runAction(CCSequence::create(
@@ -12201,7 +12176,7 @@ finally {
             text += '\n';
         }
         if (text.empty()) {
-            text = "no afterflow activity yet\n";
+            text = tr("no afterflow activity yet") + "\n";
         }
         bool didCopy = geode::utils::clipboard::write(text.c_str());
         if (m_copyLabel) {
@@ -12763,8 +12738,6 @@ finally {
     // otherwise the next simulated tick or ghost teardown touches freed memory and the game
     // can die without a Geode crashlog
 
-
-
     // null one ghost's effect-node fields that point at a node about to be
     // removed/freed, and unregister it from the ghost's particle dict: the
     // ghost destructor (and vanilla resetCollisionLog) walks both, so a field
@@ -13318,6 +13291,8 @@ finally {
         state.orbCloseDistanceSquared = 0.f;
         state.pressOrbRingObject = nullptr;
         state.pressOrbTick = -1;
+        state.pressOrbFiredTick = -1;
+        state.hasLandedSincePress = false;
         state.inputTickIndex = delayTicks;
         if (!gameLayer || !state.ghostPlayer1 || !player1) {
             *simulationEnd = SimEnd::StopSearch;
@@ -13475,6 +13450,9 @@ finally {
             if (currentTick < delayTicks) {
                 continue;
             }
+            if (state.ghostPlayer1->m_isOnGround) {
+                state.hasLandedSincePress = true;
+            }
             ++survivedTicks;
             if (survivedTicks >= stopAtTick) {
                 break;
@@ -13587,6 +13565,29 @@ finally {
         }
     }
 
+    // touching an orb with the button down is not enough: a press that was already used up by a
+    // jump does not fire it. the orb hooks call this once the orb has really done something
+    void notePressFiredOrb(GameObject* ringObject, bool isHeld) {
+        if (isHeld && !state.hasLandedSincePress && state.pressOrbFiredTick < 0
+            && state.simulationTick >= state.inputTickIndex && ringObject == state.pressOrbRingObject) {
+            state.pressOrbFiredTick = state.simulationTick;
+        }
+    }
+
+    // an early press that reaches its orb only while the button is down. the player may let go
+    // before that, so the release is held back until the orb has fired
+    void holdPressUntilOrb() {
+        if (state.heldOrbTick < 0) {
+            return;
+        }
+        state.orbHoldFloorTicks = state.heldOrbTick + st(4);
+        state.orbPressDeliveredTick = currentTick;
+        state.isHoldingForOrb = true;
+        if (state.heldOrbTick > 1) {
+            say("orb hold: the click stays down for the orb {}t ahead", state.heldOrbTick);
+        }
+    }
+
     double clickMs() {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clickStartTime).count();
     }
@@ -13618,8 +13619,10 @@ finally {
 
     int alignOrb(PlayLayer* gameLayer, PlayerObject* player1, PlayerObject* player2, bool isDual, int horizonTicks, int releaseAfterTicks, int learnedDelay, int stageDelayTicks, int* landingTick, bool protectGroundedJump) {
         int searchWindowTicks = st(std::clamp(state.orbWindowTicks, 1, 64));
-        // the longest delay this ring may get: the Orbs page window for its kind (the global
-        // window plus the tile's offset), and never more than the active stage allows
+        // how far a press that already takes its ring may be moved, and how long a learned delay
+        // is trusted: the Orbs page window for the ring's kind, never more than the active stage.
+        // an early press that would miss its ring is not held to this: it waits for the ring as
+        // long as the stage allows, or a tap let go before the ring would do nothing at all
         auto orbDelayLimitFor = [&](RingObject* ringObject) {
             int const windowTicks = st(std::clamp(state.orbWindowTicks + orbWindowOffsetForRing(ringObject), 1, 64));
             return std::min(windowTicks, stageDelayTicks);
@@ -13637,6 +13640,11 @@ finally {
         RingObject* currentRing = state.pressOrbRingObject;
         bool currentUsesOrb = currentRing != nullptr;
         bool const isCurrentPressGood = currentUsesOrb && currentResult >= horizonTicks;
+        if (state.pressOrbFiredTick >= 0 && state.pressOrbFiredTick <= stageDelayTicks && orbRingEnabled(currentRing)) {
+            state.heldOrbObject = currentRing;
+            state.heldOrbTick = state.pressOrbFiredTick;
+            state.isHeldOrbPlayable = currentResult >= std::min(horizonTicks, state.heldOrbTick + st(ORB_PLAYABLE_TICKS));
+        }
 
         if (!isCurrentPressGood && learnedDelay > 0 && learnedDelay <= stageDelayTicks) {
             int learnedResult = simulate(gameLayer, player1, player2, isDual, learnedDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
@@ -13666,12 +13674,16 @@ finally {
         state.isProbing = false;
         std::string traceText;
 
-
         constexpr float CLOSE_DISTANCE_FRACTION = 0.60f;
         ProbeOrb* targetProbe = nullptr;
         float targetDistanceSquared = 0.f;
         int targetCloseTick = -1;
-        if (!currentUsesOrb) {
+        // an orb the player only passes at its edge is a second choice: it counts when no orb is
+        // met more squarely and the press would otherwise end in a crash
+        for (bool const allowsEdge : { false, true }) {
+            if (currentUsesOrb || targetProbe || (allowsEdge && currentResult >= horizonTicks)) {
+                break;
+            }
             for (auto& candidateProbe : state.probeOrbCandidates) {
                 if (!candidateProbe.ringObject || candidateProbe.touchDistanceSquared <= 1e-6f) {
                     continue;
@@ -13683,11 +13695,11 @@ finally {
                 if (!isAlreadyTouching && candidateProbe.closeSampleTick > probeHorizonTicks) {
                     continue;
                 }
-                if (candidateProbe.closeDistanceSquared > candidateProbe.touchDistanceSquared * (CLOSE_DISTANCE_FRACTION * CLOSE_DISTANCE_FRACTION)) {
+                if (!allowsEdge && candidateProbe.closeDistanceSquared > candidateProbe.touchDistanceSquared * (CLOSE_DISTANCE_FRACTION * CLOSE_DISTANCE_FRACTION)) {
                     continue;
                 }
 
-                if (isDashRing(candidateProbe.ringObject)) {
+                if (!allowsEdge && isDashRing(candidateProbe.ringObject)) {
                     float orbRadius = orbSpriteRadius(candidateProbe.ringObject);
                     if (candidateProbe.closeDistanceSquared > orbRadius * orbRadius * 2.25f) {
                         continue;
@@ -13712,8 +13724,19 @@ finally {
             int timingLow = std::max(1, closeTick - 1);
             int timingHigh = std::min(closeTick + st(4), orbDelayLimitFor(currentRing));
             int timingBestResult = -1;
+            // the delays around the closest point come first. when the window ends before that point,
+            // or none of them helps, the shorter ones are still worth trying
+            std::vector<int> timingDelays;
             for (int timingDelay = timingLow; timingDelay <= timingHigh; ++timingDelay) {
-                if (clickMs() > state.budgetMilliseconds) {
+                timingDelays.push_back(timingDelay);
+            }
+            size_t const closeDelayCount = timingDelays.size();
+            for (int timingDelay = 1; timingDelay < timingLow && timingDelay <= orbDelayLimitFor(currentRing); ++timingDelay) {
+                timingDelays.push_back(timingDelay);
+            }
+            for (size_t timingIndex = 0; timingIndex < timingDelays.size(); ++timingIndex) {
+                int const timingDelay = timingDelays[timingIndex];
+                if (clickMs() > state.budgetMilliseconds || (timingIndex == closeDelayCount && foundTick > 0)) {
                     break;
                 }
                 int timingResult = simulate(gameLayer, player1, player2, isDual, timingDelay, true, horizonTicks, -1, horizonTicks, &simulationEnd);
@@ -13724,7 +13747,9 @@ finally {
                 if (simulationEnd == SimEnd::StopSearch) {
                     break;
                 }
-                if (!isTimingOrbUsed || timingResult < std::min(horizonTicks, currentResult + st(6)) || timingResult <= timingBestResult) {
+                // a press that already works is only moved for a delay that is safe all the way
+                int const neededResult = state.isHeldOrbPlayable ? horizonTicks : std::min(horizonTicks, currentResult + st(6));
+                if (!isTimingOrbUsed || timingResult < neededResult || timingResult <= timingBestResult) {
                     continue;
                 }
                 timingBestResult = timingResult;
@@ -13743,7 +13768,7 @@ finally {
 
             int nearBestResult = -1;
             int nearLow = std::max(1, targetCloseTick - st(20));
-            int nearHigh = std::min(targetCloseTick + st(4), orbDelayLimitFor(targetProbe->ringObject));
+            int nearHigh = std::min(targetCloseTick + st(4), stageDelayTicks);
             for (int nearDelay = nearLow; nearDelay <= nearHigh; ++nearDelay) {
                 if (clickMs() > state.budgetMilliseconds) {
                     break;
@@ -14238,6 +14263,18 @@ finally {
 
         bool hasUfo = player1->m_isBird || (player2 && player2->m_isBird);
         bool hasSwing = player1->m_isSwing || (player2 && player2->m_isSwing);
+        if (isDown && state.isHoldingForOrb) {
+            // a new click while the last one is still held for its orb: let go now and judge the
+            // new click by itself instead of lining it up behind the hold
+            state.isHoldingForOrb = false;
+            state.orbHoldFloorTicks = -1;
+            state.orbPressDeliveredTick = -1;
+            if (state.queuedInputs.size() == 1 && !state.queuedInputs.front().isDown) {
+                state.queuedInputs.clear();
+                state.inputShiftTicks = 0;
+                sendButton(playLayer, false);
+            }
+        }
         if (!state.queuedInputs.empty()) {
             int afterTicks = state.queuedInputs.back().ticksRemaining;
             int delayTicks = state.inputShiftTicks - earlyTicks;
@@ -14314,11 +14351,14 @@ finally {
         }
 
         bool isGrounded = player1->m_isOnGround && (!player2 || player2->m_isOnGround);
+        state.heldOrbObject = nullptr;
+        state.heldOrbTick = -1;
+        state.isHeldOrbPlayable = false;
         if (isDown && !hasWave && !hasShip && state.orbAlignEnabled && state.smartEnabled && (!isGrounded || state.orbAlignToGround || isOrbUnderClick)) {
             int orbLandingTick = 0;
             int candidateDelay = alignOrb(playLayer, player1, player2, isDual, horizonTicks, releaseAfterTicks, state.lastOrbDelayTicks, maxDelayTicks, &orbLandingTick, isGrounded && !state.orbAlignToGround);
             if (candidateDelay > 0) {
-                say("orb {} +{}t ({:g}f) -> {}t", state.wasOrbTiming ? "timing" : "press", candidateDelay, candidateDelay * TICK_DURATION, orbLandingTick);
+                say("orb {} +{}t ({:g}f) -> {}t", tr(state.wasOrbTiming ? "timing" : "press"), candidateDelay, candidateDelay * TICK_DURATION, orbLandingTick);
                 state.inputShiftTicks = candidateDelay;
                 state.lastOrbDelayTicks = candidateDelay;
                 queueInput(candidateDelay - earlyTicks, isDown);
@@ -14326,6 +14366,18 @@ finally {
                 state.orbPressDeliveredTick = -1;
                 return true;
             }
+        }
+        // only the cube and the ball: in the other modes a press in the air does something itself
+        if (hasFlyer || hasAnyRobot || player1->m_isSpider || (player2 && player2->m_isSpider)) {
+            state.heldOrbObject = nullptr;
+            state.heldOrbTick = -1;
+        }
+        // the click takes its orb and leaves time for the next one: it is played right away. a
+        // longer search could find a delay that lives longer, but the click would feel lost
+        if (state.heldOrbTick >= 0 && state.isHeldOrbPlayable) {
+            holdPressUntilOrb();
+            state.hasAppliedInput = isDown;
+            return false;
         }
 
         SimEnd simulationEnd;
@@ -14348,12 +14400,14 @@ finally {
 
         std::string tickTagText = midTickFraction > 0.f ? fmt::format(" @{:.2f}", midTickFraction) : std::string();
         if (baseDelay >= horizonTicks) {
+            holdPressUntilOrb();
             state.hasAppliedInput = isDown;
             return false;
         }
 
         bool isGroundPress = isDown && !hasFlyer && !hasAnyRobot && !hasSpider && !hasWave;
         if (isGroundPress && state.lateCrashTicks > 0 && baseDelay >= st(state.lateCrashTicks) && state.hasBaseTouchedDown) {
+            holdPressUntilOrb();
             state.hasAppliedInput = isDown;
             return false;
         }
@@ -14378,9 +14432,25 @@ finally {
                               : searchDelay(playLayer, player1, player2, isDual, isDown, hasWave, horizonTicks, maxDelayTicks, releaseAfterTicks, baseDelay, &landingTick,
                                     isGroundPress);
 
+        // in the air a press is there for an orb, and what follows an orb is often the next click
+        // rather than a safe landing. so a delay that takes an orb and lives clearly longer than
+        // the press as it is counts as a save, even when it does not last the whole look-ahead
+        if (savedTick <= 0 && isGroundPress && (!isGrounded || isOrbUnderClick) && debugBestDelay > 0
+            && debugBestResult >= baseDelay + st(ORB_SAVE_MIN_GAIN_TICKS)) {
+            int const orbDelay = debugBestDelay;
+            SimEnd orbSaveEnd;
+            int const orbResult = simulate(playLayer, player1, player2, isDual, orbDelay, true, horizonTicks, releaseAfterTicks, horizonTicks, &orbSaveEnd);
+            if (orbSaveEnd == SimEnd::Ok && state.pressOrbRingObject && orbRingEnabled(state.pressOrbRingObject)
+                && orbResult >= baseDelay + st(ORB_SAVE_MIN_GAIN_TICKS)) {
+                savedTick = orbDelay;
+                landingTick = orbResult;
+            }
+        }
+
         if (savedTick <= 0) {
-            say("no save: {}{} dies in {}t (max {}t, best +{}t -> {}t of {})", isDown ? "press" : "release", tickTagText, baseDelay, maxDelayTicks,
+            say("no save: {}{} dies in {}t (max {}t, best +{}t -> {}t of {})", tr(isDown ? "press" : "release"), tickTagText, baseDelay, maxDelayTicks,
                 debugBestDelay, debugBestResult, horizonTicks);
+            holdPressUntilOrb();
             state.hasAppliedInput = isDown;
             return false;
         }
@@ -14408,12 +14478,27 @@ finally {
             }
         }
 
+        // a click that takes an orb when it is played right away was meant for that orb. a delay
+        // that survives by going past the orb would make the click look like it never registered.
+        // both runs keep the button down, because the player may do that too
+        if (state.heldOrbTick >= 0) {
+            SimEnd orbCheckEnd;
+            int const orbCheckTicks = state.heldOrbTick + st(8);
+            simulate(playLayer, player1, player2, isDual, savedTick, true, orbCheckTicks, -1, orbCheckTicks, &orbCheckEnd);
+            if (state.pressOrbRingObject != state.heldOrbObject || state.pressOrbFiredTick < 0) {
+                say("orb click kept: +{}t would have skipped the orb", savedTick);
+                holdPressUntilOrb();
+                state.hasAppliedInput = isDown;
+                return false;
+            }
+        }
+
         if (isRobotPress) {
             releaseAfterTicks = robotUsedHoldTicks;
         }
-        say("saved {}{} +{}t ({:g}f)  {}->{}  [max {}]{}", isDown ? "press" : "release", tickTagText, savedTick, savedTick * TICK_DURATION, baseDelay, landingTick, maxDelayTicks,
-            isCubeStyleWave && isMarginUsed ? std::string("  +margin")
-            : isRobotPress ? fmt::format("  hold {}t", robotUsedHoldTicks) : std::string());
+        say("saved {}{} +{}t ({:g}f)  {}->{}  [max {}]{}", tr(isDown ? "press" : "release"), tickTagText, savedTick, savedTick * TICK_DURATION, baseDelay, landingTick, maxDelayTicks,
+            isCubeStyleWave && isMarginUsed ? "  +" + tr("margin")
+            : isRobotPress ? "  " + trFormat(tr("hold {0}t"), robotUsedHoldTicks) : std::string());
         state.inputShiftTicks = savedTick;
         queueInput(savedTick - earlyTicks, isDown);
         if (savedOrbHoldFloorTicks > 0) {
@@ -14580,6 +14665,7 @@ finally {
 
 $on_mod(Loaded) {
     log::info("afterflow: load start ({})", hostOSName());
+    setupModListEntry();
 
     constexpr int STAGE_SCHEMA_VERSION = 2;
     int savedStageIndex = std::clamp(Mod::get()->getSavedValue<int>("stage", 0), 0, stageTotalCount() - 1);
@@ -14783,9 +14869,10 @@ class $modify(BufPlayLayer, PlayLayer) {
         }
         g_inEditor = false;
         dropGhosts();
+        state.ghostsLostOnExit = nullptr;
         readSettings();
         applyStage();
-        // defer ghost creation to the first PlayLayer::update (see
+        // defer ghost creation to the first player updates (see
         // ghostsPendingCreate): by then the whole init hook chain has
         // returned and other mods' per-level state exists
         state.ghostOwner = this;
@@ -14804,21 +14891,6 @@ class $modify(BufPlayLayer, PlayLayer) {
         return true;
     }
 
-    void update(float deltaTime) {
-        // age the deferral here (runs before the vanilla update every frame);
-        // build only once the entry/respawn has settled for a couple of ticks
-        if (state.ghostsPendingCreate && state.ghostOwner == this && !state.isSimulating && g_ghostCreateGuardDepth == 0) {
-            if (++state.ghostsPendingAge >= 2) {
-                state.ghostsPendingCreate = false;
-                state.ghostsPendingAge = 0;
-                if (createGhostPair(this)) {
-                    say("buffer ready | {} | {} cycles", stageText(), stageKey());
-                }
-            }
-        }
-        PlayLayer::update(deltaTime);
-    }
-
     void onQuit() {
         resetPending();
         dropGhosts(true, this);
@@ -14833,6 +14905,7 @@ class $modify(BufPlayLayer, PlayLayer) {
         // keyed to this owner: the second (cleanup) onExit must not drop a
         // fast-re-entered next level's ghosts - see dropGhosts
         dropGhosts(true, this);
+        state.ghostsLostOnExit = this;
         PlayLayer::onExit();
     }
 
@@ -14888,7 +14961,6 @@ class $modify(BufPlayLayer, PlayLayer) {
             PlayLayer::resetLevelFromStart();
         }
     }
-
 
     void pauseGame(bool isUnfocused) {
         resetPending();
@@ -14977,20 +15049,18 @@ namespace {
         face->setContentSize(CCSize(size, size));
         face->setAnchorPoint(CCPoint(0.5f, 0.5f));
 
-        for (int ring = 5; ring >= 1; --ring) {
-            auto* copy = makeLogoMark(size);
-            if (!copy) {
-                break;
-            }
-            float const grow = 1.f + 0.048f * static_cast<float>(ring);
-            copy->setScale(copy->getScale() * grow);
-            copy->setAnchorPoint(CCPoint(0.5f, 0.5f));
-            copy->setPosition(CCPoint(size * 0.5f, size * 0.5f));
-            // the logo shader already paints the mark with the accent color, so the
-            // halo copies only need the add blend and their opacity
-            copy->setOpacity(static_cast<GLubyte>(14 + (5 - ring) * 14));
-            copy->setBlendFunc({ GL_SRC_ALPHA, GL_ONE });
-            face->addChild(copy, 0);
+        if (auto* glow = makeDrawNode()) {
+            drawSoftGlow(
+                glow,
+                CCRect(0.f, 0.f, size, size),
+                size * LOGO_CORNER,
+                size * 0.3f,
+                accentColor(),
+                gradientThemeActive() ? secondaryColor() : accentColor(),
+                0.5f,
+                size * 0.1f
+            );
+            face->addChild(glow, 0);
         }
 
         if (auto* logo = makeLogoMark(size)) {
@@ -14998,7 +15068,7 @@ namespace {
             logo->setPosition(CCPoint(size * 0.5f, size * 0.5f));
             face->addChild(logo, 1);
         }
-        else if (face->getChildrenCount() == 0) {
+        else {
             // logo sprites failed to load (e.g. resource lookup on iOS): draw a
             // filled disc so the button is visible and findable, not an invisible
             // touch region
@@ -15452,15 +15522,21 @@ class $modify(BufPlayerObject, PlayerObject) {
             return;
         }
         auto* gameLayer = GameManager::get()->m_playLayer;
-        // fallback for layers whose update does not pass through
-        // PlayLayer::update (editor playtest): PlayerObject::update always
-        // runs, and creation here is still outside every init hook chain
+        if (gameLayer && state.ghostsLostOnExit == gameLayer && !gameLayer->m_isPaused && this == gameLayer->m_player1) {
+            // back from the pause menu or the panel: without this every click plays raw until
+            // the next attempt
+            state.ghostsLostOnExit = nullptr;
+            if (!state.ghostPlayer1 && !state.ghostsPendingCreate) {
+                state.ghostOwner = gameLayer;
+                state.ghostsPendingCreate = true;
+                state.ghostsPendingAge = 0;
+            }
+        }
+        // the ghosts are built here: the game has no PlayLayer::update to hook, and this is
+        // still outside every init hook chain
         if (state.ghostsPendingCreate && gameLayer && state.ghostOwner == gameLayer && !gameLayer->m_isPaused
             && g_ghostCreateGuardDepth == 0 && this == gameLayer->m_player1) {
-            // editor layers never pass through BufPlayLayer::update, so age the
-            // deferral here too; the higher threshold keeps normal layers (where
-            // BufPlayLayer::update already aged this same frame) creating from
-            // that earlier, safer call site instead of mid player-update
+            // give the entry, respawn or resume a few ticks to settle first
             if (++state.ghostsPendingAge >= 4) {
                 state.ghostsPendingCreate = false;
                 state.ghostsPendingAge = 0;
@@ -15714,6 +15790,7 @@ class $modify(BufPlayerObject, PlayerObject) {
                     state.pressOrbRingObject = ringObject;
                     state.pressOrbTick = state.simulationTick;
                 }
+                notePressFiredOrb(ringObject, isHeld);
             }
             return;
         }
@@ -15740,6 +15817,7 @@ class $modify(BufPlayerObject, PlayerObject) {
                 state.pressOrbRingObject = dashRing;
                 state.pressOrbTick = state.simulationTick;
             }
+            notePressFiredOrb(dashRing, isHeld);
         }
         PlayerObject::startDashing(dashRing);
     }

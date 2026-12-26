@@ -1,3 +1,65 @@
+# v2.30.12
+## Changed
+- Opening the menu, switching tabs, picking a stage and pressing buttons now end with a small, soft bounce.
+- The Geode mod list setting is now a small on and off switch next to the terminal button, called appear in geode modlist. Hiding Afterflow no longer opens a message.
+- Grey text is lighter in the glass and frosted styles, so it is easier to read.
+- The tutorial and update buttons look like the import and export buttons next to them.
+- The icon and text of the custom and remove buttons are centered, and custom has one plus sign instead of two.
+
+## Fixed
+- The number boxes on the stage page had a second, square box on top. They and the rename field are now one rounded box, with an edge that lights up while you type.
+- Faint dark squares in the corners of the panel in the glass and frosted styles.
+
+## Removed
+- The credits page.
+
+# v2.30.11
+## Added
+- The version number next to the Afterflow title.
+- The rename box, the log and the update messages now follow the panel language.
+
+## Changed
+- New glow and shadow around the panel, the logo, popups and the pause button, without stripes or rings.
+- Round corners, circles, sliders and borders now have smooth edges.
+- The logo is sharper at small sizes and uses both colors of a gradient theme.
+- Seasonal themes have real snowflakes, and the snow is easier to read through.
+- The dot next to buffer on has the color of its text.
+
+## Fixed
+- About 45 wrong or unclear translations in Spanish, Vietnamese and Russian.
+- Russian, Vietnamese and accented letters were too small in the tab names and titles.
+- The scroll bar of the log was hidden behind its card.
+
+## Removed
+- Unused code, icons and scripts.
+
+# v2.30.10
+## Fixed
+- Buffering stopped after you paused a level or opened the Afterflow menu, and only came back on the next attempt. It now comes back right after you resume.
+- A click that already hits its orb and leaves time for the next click is no longer held back to look for a safer moment.
+- An early orb click stays down until its orb fires, even if you let go sooner (cube and ball).
+
+## Changed
+- Fewer gradient themes: ember, prism, cosmic, jade, bubblegum and arctic can no longer be picked. If you use one of them, you keep it until you choose another.
+
+# v2.30.9
+## Fixed
+- Orb clicks that did not register: an early click waits for its orb as long as the stage allows again. Since v2.30.4 it was cut off at the window on the Orbs page.
+- A click that would hit an orb is no longer delayed past that orb.
+- Orbs you only pass at the edge, dash orbs included, are no longer ignored when missing them means a crash.
+- An orb click is now saved when it keeps you alive clearly longer, even if you need another click soon after.
+
+## Changed
+- The window on the Orbs page now only limits how far a click that already hits its orb can be moved.
+
+# v2.30.8
+## Added
+- Geode mod list switch in settings: hides Afterflow from Geode's mod list while it keeps working. Tap it again to bring it back.
+- Afterflow only hides while you have a way to open its menu, so you can always turn it back on.
+
+## Changed
+- The buttons at the bottom of settings now fill the full width and line up with the rows above.
+
 # v2.30.7
 ## Added
 - Update button in settings: checks for a new version right away and tells you if you are up to date.

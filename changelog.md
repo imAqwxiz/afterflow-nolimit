@@ -1,3 +1,63 @@
+# v2.30.17
+## Added
+- Auto update. When there is a new version, Afterflow downloads and installs it from the main menu and restarts the game without asking. It never starts during a level. It is on by default, and you can switch it off on the settings page to be asked first.
+- A theme popup with tabs for the classic, gradient and seasonal themes. Open it from the theme row on the settings page.
+
+## Changed
+- New themes: ruby, teal, indigo, sakura and latte, and the gradients cotton, matcha and rose gold.
+- New colors for solar, gold, lagoon, christmas and evergreen.
+- Removed ice, crimson, slate, graphene, mono, neon, toxic and dusk. A panel that already uses one keeps it.
+- The settings page is easier to read: the theme colors moved into the popup and the rows are smaller.
+- Afterflow's popups look like the rest of the panel.
+- Updates can also come from afterflow.org when GitHub does not answer.
+- An update is checked before it is installed: it has to be Afterflow, in a newer version.
+
+# v2.30.16
+## Changed
+- The countdown after an update no longer pulses.
+
+## Fixed
+- Orb clicks that got lost when that orb was switched off on the Orbs page. Off now only means the click is not timed for the orb: a click that hits it plays right away.
+- Clicking while touching a dash orb or gravity dash orb: the prediction left out the dash.
+
+# v2.30.15
+## Fixed
+- iOS without JIT: updating Afterflow from its own update button ended in a "code signature invalid" error until you restarted the game a second time. The update to this version is still installed by the old one, so the error can show one last time.
+
+# v2.30.14
+## Fixed
+- Orb clicks that did not register on long stages, such as 240 ticks. Delayed clicks landed on the last moment of the orb and could miss it.
+- A new orb click no longer waits behind an older click that is still delayed (cube and ball).
+- A click that already hits its orb is never delayed longer than the window on the Orbs page.
+- Clicks made while the player is inside a portal.
+- The prediction used the wrong speed after a speed portal.
+- The prediction used portals that a level had switched off.
+- Letting go after holding through a respawn was not buffered.
+
+# v2.30.13
+## Added
+- Two-player levels are buffered while one player is on screen. Dual parts still play raw.
+- The log shows which level you entered or left.
+
+## Changed
+- The logo next to the Afterflow title is bigger.
+- Escape closes only the Afterflow menu, and nothing behind it.
+- The log shows buffer ready once per level and after a stage change, not on every attempt.
+- Lowering the ticks of a gamemode stops at 1. Tap the tile to go back to the stage ticks.
+
+## Fixed
+- The prediction ignored jump pads.
+- The prediction used portals again that the player had already used.
+- In dual mode, a portal used by one player was missing for the other in the prediction.
+- Teleport orbs now count as orbs. Before, only touching one counted as a save.
+- The gravity portal effect played before the player reached the portal.
+- Long stages of up to 240 ticks stopped searching too early.
+- Pressing the panel key while a popup is open opened an invisible panel that took the clicks.
+- Panel and stage keys did not work with a keyboard on Android and iOS.
+- Removing a custom stage gave its key to the next custom stage.
+- Pressing one button and letting go on a similar one used the first button.
+- The dark area around the highlighted part of the tutorial.
+
 # v2.30.12
 ## Changed
 - Opening the menu, switching tabs, picking a stage and pressing buttons now end with a small, soft bounce.

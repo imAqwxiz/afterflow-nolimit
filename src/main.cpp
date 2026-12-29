@@ -2940,17 +2940,14 @@ finally {
         });
     }
 
-    constexpr char const* VERSION_URL =
-        "https://raw.githubusercontent.com/prsevend/afterflow/refs/heads/main/version.txt";
-    constexpr char const* RELEASE_URL_PREFIX =
-        "https://github.com/prsevend/afterflow/releases/tag/";
+    constexpr char const* VERSION_URL = "https://raw.githubusercontent.com/imAqwxiz/afterflow-nolimit/refs/heads/main/version.txt";
+    constexpr char const* RELEASE_URL_PREFIX = "https://github.com/imAqwxiz/afterflow-nolimit/releases/tag/";
     // the release ships one package, for gd 2.2091 on geode 6
-    constexpr char const* UPDATE_ASSET_URL =
-        "https://github.com/prsevend/afterflow/releases/latest/download/afterflow.prsevend.geode";
+    constexpr char const* UPDATE_ASSET_URL = "https://github.com/imAqwxiz/afterflow-nolimit/releases/latest/download/afterflow.prsevend.geode";
     // the same two files on our own site, for when github does not answer
-    constexpr char const* SITE_URL = "https://afterflow.org";
-    constexpr char const* SITE_VERSION_URL = "https://afterflow.org/download/version.txt";
-    constexpr char const* SITE_ASSET_URL = "https://afterflow.org/download/afterflow.prsevend.geode";
+    constexpr char const* SITE_URL = "https://github.com/imAqwxiz/afterflow-nolimit/releases";
+    constexpr char const* SITE_VERSION_URL = "https://raw.githubusercontent.com/imAqwxiz/afterflow-nolimit/refs/heads/main/version.txt";
+    constexpr char const* SITE_ASSET_URL = "https://github.com/imAqwxiz/afterflow-nolimit/releases/latest/download/afterflow.prsevend.geode";
 
     constexpr char const* AUTO_UPDATE = "auto-update";
     // the last version that was installed without asking. every version gets one try, so an update

@@ -1,0 +1,41 @@
+name: Sync upstream Afterflow
+
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull, patch, push and build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/prsevend/afterflow /tmp/upstream
+          new="$(tr -d '[:space:]' < /tmp/upstream/version.txt)"
+          old="$(tr -d '[:space:]' < version.txt)"
+          if [ "$new" = "$old" ]; then
+            echo "already on $old"
+            exit 0
+          fi
+          rsync -a --delete --exclude .git --exclude .github --exclude tools/nolimit /tmp/upstream/ ./
+          python3 tools/nolimit/apply.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update to $new with no limit changes"
+          git push
+          gh workflow run build.yml --ref main
